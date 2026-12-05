@@ -1887,6 +1887,15 @@ The data-access policy (voice_agents.data_access) decides which mid-call tools t
 The screens treat agents as staff rather than as configuration. /voice-agents is a roster of drawn characters (eight presets, no uploads) with persona name, job title, live status (ready / on a call / paused / needs a number), assigned number and a script-completeness bar; /voice-agents/[id] is one agent's page with tabs for Script, Data access, Knowledge and its own calls. The builder sits beside a live preview that walks through the call it produces and can show the exact compiled prompt -- both from POST /voice-agents/script-preview, which runs the same compiler, so what an admin reads can never drift from what the agent is told.
 
 
+23.13 The Vapi adapter, corrected against the live API
+voice_platform.py and the webhook were written from documentation and never exercised, and its own docstring said so. Checked against Vapi's current API, four of its wire-format assumptions were wrong, and every one of them failed silently rather than loudly:
+Webhook authentication. The API computed an HMAC of the request body and compared it to an X-Vapi-Signature header. Vapi sends no such header and signs nothing -- it echoes a static secret, configured on the assistant's server.headers, which the API now requires back as X-Vapi-Secret (verify_platform_secret). As written, every callback would have been rejected 401: no status updates, no end-of-call reports, no tool calls. A static secret is weaker than a signature because it does not bind to the payload; the compensating control is that each handler re-resolves the call and organization from our own tables rather than from the body.
+serverUrl / serverUrlSecret no longer exist on an assistant; it is a server object ({url, headers, credentialId, ...}). update_assistant now re-sends it too, because an assistant that loses its server config stops calling back and the symptom looks nothing like the cause.
+Tool calls arrive as message.toolCallList, not message.toolCalls, and the reply wants name + toolCallId + a string result. Reading the wrong key meant no tool ever dispatched -- the agent would simply have behaved as though it had no tools, with nothing logged. Arguments handed over as a JSON string are now parsed as well.
+Call metadata is not a top-level field on a call; it belongs under assistantOverrides.metadata. Sent at the top level it is dropped, and every callback then arrives without the call_id that the webhook resolves the organization from.
+Each is now pinned by a test in tests/test_voice_platform.py and tests/test_voice_webhooks.py. These remain claims about someone else's API rather than observations of it: the integration still has not placed a real call, which needs a Vapi key, Twilio credentials and a publicly reachable API.
+
+
 23.5 What in this document is now stale
 Section
 Why it's stale

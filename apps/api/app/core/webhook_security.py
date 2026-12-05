@@ -1,4 +1,8 @@
-"""HMAC signature verification for inbound webhooks: the voice platform and the billing provider.
+"""Authenticating inbound webhooks: the voice platform and the billing provider.
+
+The two providers do this differently, and the difference is not ours to choose. Dodo signs the
+body (Standard Webhooks, below). Vapi sends a static shared secret in a header -- it has no
+body-signing scheme, so there is nothing to verify against the payload.
 
 No Supabase JWT exists for these calls -- the caller is an external service, not a logged-in
 user (see app/api/v1/endpoints/voice_webhooks.py, which deliberately declares no auth
@@ -17,15 +21,27 @@ import time
 from app.core.config import settings
 
 
-def verify_platform_signature(raw_body: bytes, signature_header: str | None) -> bool:
-    """Vapi-style: HMAC-SHA256 of the raw request body, hex-encoded, against a shared secret
-    configured on both sides (VOICE_PLATFORM_WEBHOOK_SECRET / the assistant's serverUrlSecret).
+def verify_platform_secret(secret_header: str | None) -> bool:
+    """The shared secret Vapi sends back on every callback to our server URL.
+
+    Vapi attaches it as a header we configure on the assistant's ``server.headers`` (see
+    voice_platform.create_assistant); the dashboard equivalent is a Bearer-Token credential
+    with the header name ``X-Vapi-Secret`` and the prefix turned off. This was previously
+    written as an HMAC of the request body against ``X-Vapi-Signature``, which Vapi does not
+    send -- so every callback was rejected and the whole bridge was silently dead.
+
+    A static secret is weaker than a body signature: it does not bind to the payload, so a
+    captured request can be replayed. That is what the vendor offers, so the compensating
+    control is elsewhere -- every handler re-resolves the call and the organization from our
+    own database rather than trusting the payload (see voice_webhooks), which bounds what a
+    replayed or forged body can do to re-running work we already did.
+
+    Compared in constant time, and fails closed when either side is missing.
     """
     secret = settings.voice_platform_webhook_secret
-    if not secret or not signature_header:
+    if not secret or not secret_header:
         return False
-    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature_header.strip())
+    return hmac.compare_digest(secret.strip(), secret_header.strip())
 
 
 #: How far a Standard Webhooks timestamp may drift from our clock before the delivery is

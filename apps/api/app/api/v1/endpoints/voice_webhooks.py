@@ -24,6 +24,7 @@ production.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -32,7 +33,7 @@ from fastapi import APIRouter, Header, Request
 from app.api.deps import AdminDbDep
 from app.core.errors import UnauthorizedError
 from app.core.rate_limit import limiter
-from app.core.webhook_security import verify_platform_signature
+from app.core.webhook_security import verify_platform_secret
 from app.services.calls import finalize_call
 from app.services.voice_tools import dispatch as dispatch_tool
 
@@ -120,12 +121,12 @@ async def _resolve_or_create_inbound_call(
 async def platform_events(
     request: Request,
     admin_db: AdminDbDep,
-    x_vapi_signature: str | None = Header(default=None, alias="X-Vapi-Signature"),
+    x_vapi_secret: str | None = Header(default=None, alias="X-Vapi-Secret"),
 ) -> dict[str, Any]:
     raw_body = await request.body()
-    if not verify_platform_signature(raw_body, x_vapi_signature):
-        logger.warning("voice_webhook_signature_invalid")
-        raise UnauthorizedError("Invalid webhook signature")
+    if not verify_platform_secret(x_vapi_secret):
+        logger.warning("voice_webhook_secret_invalid")
+        raise UnauthorizedError("Invalid webhook credentials")
 
     payload = await request.json()
     message = payload.get("message", payload)
@@ -213,11 +214,21 @@ async def _handle_tool_calls(
     *,
     voice_agent_id: str | None = None,
 ) -> dict[str, Any]:
+    # `toolCallList` is what Vapi sends; `toolCalls` is accepted too so a payload from an
+    # older account shape still dispatches rather than silently doing nothing.
+    tool_calls = message.get("toolCallList") or message.get("toolCalls") or []
     results = []
-    for tool_call in message.get("toolCalls", []):
+    for tool_call in tool_calls:
         function = tool_call.get("function", {})
         tool_name = function.get("name", "")
         arguments = function.get("arguments") or {}
+        if isinstance(arguments, str):
+            # Some providers hand the model's arguments back as a JSON string.
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                logger.warning("voice_tool_arguments_unparsable tool=%s", tool_name)
+                arguments = {}
         arguments.setdefault("call_id", call_id)
         try:
             result = await dispatch_tool(
@@ -226,5 +237,12 @@ async def _handle_tool_calls(
         except Exception:
             logger.exception("voice_tool_call_failed tool=%s call_id=%s", tool_name, call_id)
             result = {"error": "internal error handling this tool call"}
-        results.append({"toolCallId": tool_call.get("id"), "result": result})
+        # Vapi expects name + toolCallId + a string result.
+        results.append(
+            {
+                "name": tool_name,
+                "toolCallId": tool_call.get("id"),
+                "result": json.dumps(result),
+            }
+        )
     return {"results": results}

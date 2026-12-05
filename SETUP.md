@@ -214,7 +214,7 @@ The AI voice-calling feature needs its own accounts. The corresponding settings 
 | --- | --- |
 | `VOICE_PLATFORM_API_KEY` | API key from your Vapi (or equivalent) account |
 | `VOICE_PLATFORM_API_BASE` | Default `https://api.vapi.ai` |
-| `VOICE_PLATFORM_WEBHOOK_SECRET` | A secret you choose; configured identically on the platform side to verify webhook signatures |
+| `VOICE_PLATFORM_WEBHOOK_SECRET` | A secret you choose. The API sets it on each assistant's `server.headers` as `x-vapi-secret` and requires it back on every callback, so there is nothing to configure in the Vapi dashboard — but a change here only reaches existing agents when they are next saved |
 | `VOICE_KB_BUCKET` | Supabase Storage bucket for uploaded knowledge-base documents; default `voice-agent-docs` |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | From your Twilio console |
 | `API_PUBLIC_BASE_URL` | A publicly reachable HTTPS URL for this API, so the voice platform's webhooks can reach it |

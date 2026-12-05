@@ -163,6 +163,20 @@ def _tools_for(enabled: list[str] | None) -> list[dict[str, Any]]:
     return [TOOLS_BY_NAME[name] for name in enabled if name in TOOLS_BY_NAME]
 
 
+def _server_config() -> dict[str, Any]:
+    """Where Vapi calls us back, and how we recognise it when it does.
+
+    ``serverUrl``/``serverUrlSecret`` are gone; it is a ``server`` object now, and the secret
+    is sent as a header. Setting it in ``server.headers`` rather than through a dashboard
+    credential keeps the whole configuration in this repository -- and a header set here takes
+    precedence over a ``credentialId`` anyway.
+    """
+    server: dict[str, Any] = {"url": _webhook_url("platform/events")}
+    if settings.voice_platform_webhook_secret:
+        server["headers"] = {"x-vapi-secret": settings.voice_platform_webhook_secret}
+    return server
+
+
 def _webhook_url(path: str) -> str:
     base = settings.api_public_base_url.rstrip("/") if settings.api_public_base_url else ""
     return f"{base}/api/v1/voice-webhooks/{path}"
@@ -209,8 +223,7 @@ async def create_assistant(
             "messages": [{"role": "system", "content": system_prompt}],
             "tools": _tools_for(enabled_tools),
         },
-        "serverUrl": _webhook_url("platform/events"),
-        "serverUrlSecret": settings.voice_platform_webhook_secret or None,
+        "server": _server_config(),
     }
     if voice_id:
         body["voice"] = {"provider": "11labs", "voiceId": voice_id}
@@ -239,6 +252,9 @@ async def update_assistant(
             "messages": [{"role": "system", "content": system_prompt}],
             "tools": _tools_for(enabled_tools),
         },
+        # Re-sent on every update: an assistant that loses its server config stops calling us
+        # back, and the symptom (calls that never update) looks nothing like the cause.
+        "server": _server_config(),
     }
     if voice_id:
         body["voice"] = {"provider": "11labs", "voiceId": voice_id}
@@ -266,7 +282,10 @@ async def place_outbound_call(
             "twilioAuthToken": settings.twilio_auth_token,
             "twilioPhoneNumber": from_number,
         },
-        "metadata": metadata,
+        # Not a top-level field on a call: Vapi reads metadata from the assistant or its
+        # overrides. Sent at the top level it is dropped, and every callback then arrives
+        # without the call_id the webhook resolves everything from.
+        "assistantOverrides": {"metadata": metadata},
     }
     result = await _request("POST", "/call", body)
     call_id = result.get("id")

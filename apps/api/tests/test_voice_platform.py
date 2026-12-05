@@ -1,6 +1,11 @@
 """The Vapi adapter's outgoing payload shape.
 
-`create_assistant()`'s `serverUrl` must point at the webhook route that actually exists
+Every assertion here is a wire-format claim about someone else's API, and the whole file exists
+because those claims cannot be checked any other way without a live account. They were wrong
+once already, in four places at once (see the server/secret, metadata and tool-call tests
+below), and the symptom of each was silence rather than an error.
+
+`create_assistant()`'s server URL must point at the webhook route that actually exists
 (voice_webhooks.py's consolidated `/voice-webhooks/platform/events`) -- a mismatch here means
 every real call silently 404s on every status update and tool-call callback, since Vapi has no
 way to reach this API at all. That exact mismatch existed once (a leftover
@@ -51,7 +56,9 @@ async def test_create_assistant_points_serverurl_at_the_real_webhook_route(monke
     )
 
     _, _, kwargs = fake_client.calls[0]
-    assert kwargs["json"]["serverUrl"] == "https://example.ngrok.io/api/v1/voice-webhooks/platform/events"
+    # `serverUrl`/`serverUrlSecret` are gone; it is a `server` object now.
+    assert kwargs["json"]["server"]["url"] == "https://example.ngrok.io/api/v1/voice-webhooks/platform/events"
+    assert "serverUrl" not in kwargs["json"]
 
 
 @pytest.mark.asyncio
@@ -74,3 +81,70 @@ async def test_create_assistant_binds_disclosure_to_first_message_not_system_pro
     assert body["firstMessage"] == "This call may be recorded."
     assert body["model"]["messages"][0]["content"] == "Be a helpful rep. Never mention discounts."
     assert "This call may be recorded." not in body["model"]["messages"][0]["content"]
+
+
+# --- The four shapes that were wrong -------------------------------------------------------
+#
+# Each of these was written from documentation and never exercised, and each failed silently:
+# a rejected callback, a dropped id, an empty tool list. They are pinned here so the next
+# change to this adapter has to be deliberate about them.
+
+
+@pytest.mark.asyncio
+async def test_the_webhook_secret_rides_as_a_header_on_the_server_object(monkeypatch):
+    """Vapi has no body-signing scheme. It echoes a header we configure on the assistant, so
+    the secret has to be set there -- the API previously expected an HMAC Vapi never sends,
+    and rejected every callback it received."""
+    monkeypatch.setattr(settings, "voice_platform_api_key", "test-key", raising=False)
+    monkeypatch.setattr(settings, "api_public_base_url", "https://example.ngrok.io", raising=False)
+    monkeypatch.setattr(settings, "voice_platform_webhook_secret", "shhh", raising=False)
+    fake_client = FakeHttpClient()
+    monkeypatch.setattr("app.services.voice_platform.get_http_client", lambda: fake_client)
+
+    await voice_platform.create_assistant(
+        name="Sales Bot", system_prompt="hi", disclosure_script="Recorded.", voice_id=None
+    )
+
+    server = fake_client.calls[0][2]["json"]["server"]
+    assert server["headers"]["x-vapi-secret"] == "shhh"
+
+
+@pytest.mark.asyncio
+async def test_updating_an_assistant_resends_its_server_config(monkeypatch):
+    """An assistant that loses its server config stops calling back, and the symptom -- calls
+    that never leave 'ringing' -- looks nothing like the cause."""
+    monkeypatch.setattr(settings, "voice_platform_api_key", "test-key", raising=False)
+    monkeypatch.setattr(settings, "api_public_base_url", "https://example.ngrok.io", raising=False)
+    monkeypatch.setattr(settings, "voice_platform_webhook_secret", "shhh", raising=False)
+    fake_client = FakeHttpClient()
+    monkeypatch.setattr("app.services.voice_platform.get_http_client", lambda: fake_client)
+
+    await voice_platform.update_assistant(
+        "asst-1", name="Sales Bot", system_prompt="hi", disclosure_script="Recorded.", voice_id=None
+    )
+
+    body = fake_client.calls[0][2]["json"]
+    assert body["server"]["url"].endswith("/api/v1/voice-webhooks/platform/events")
+    assert body["server"]["headers"]["x-vapi-secret"] == "shhh"
+
+
+@pytest.mark.asyncio
+async def test_call_metadata_rides_on_assistant_overrides(monkeypatch):
+    """Metadata is not a top-level field on a call. Sent there it is dropped, and every
+    callback then arrives without the call_id the webhook resolves the organization from."""
+    monkeypatch.setattr(settings, "voice_platform_api_key", "test-key", raising=False)
+    monkeypatch.setattr(settings, "twilio_account_sid", "AC123", raising=False)
+    monkeypatch.setattr(settings, "twilio_auth_token", "token", raising=False)
+    fake_client = FakeHttpClient(FakeResponse(200, {"id": "provider-call-1"}))
+    monkeypatch.setattr("app.services.voice_platform.get_http_client", lambda: fake_client)
+
+    await voice_platform.place_outbound_call(
+        platform_assistant_id="asst-1",
+        to_number="+14155550123",
+        from_number="+14155550100",
+        metadata={"call_id": "call-1"},
+    )
+
+    body = fake_client.calls[0][2]["json"]
+    assert body["assistantOverrides"]["metadata"] == {"call_id": "call-1"}
+    assert "metadata" not in body

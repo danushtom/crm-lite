@@ -11,44 +11,44 @@ import json
 
 from app.core.config import API_V1_PREFIX as V1
 from app.core.config import settings
-from app.core.webhook_security import verify_platform_signature
+from app.core.webhook_security import verify_platform_secret
 from tests.conftest import FakeResult
 
 SECRET = "test-webhook-secret"
 
 
-def sign(body: bytes) -> str:
-    return hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+def sign(_body: bytes = b"") -> str:
+    """The shared secret Vapi echoes back on every callback.
+
+    Named `sign` for the callers below, which predate the correction: Vapi does not sign the
+    body, it returns a static secret in a header (see verify_platform_secret).
+    """
+    return SECRET
 
 
-# --- Pure signature verification ------------------------------------------------------
+# --- Pure credential verification -----------------------------------------------------
 
 
-def test_valid_signature_verifies(monkeypatch):
+def test_the_matching_secret_verifies(monkeypatch):
     monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
-    body = b'{"hello":"world"}'
-    assert verify_platform_signature(body, sign(body)) is True
+    assert verify_platform_secret(SECRET) is True
 
 
-def test_tampered_body_fails_verification(monkeypatch):
+def test_a_wrong_secret_is_refused(monkeypatch):
     monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
-    body = b'{"hello":"world"}'
-    other_body = b'{"hello":"tampered"}'
-    assert verify_platform_signature(other_body, sign(body)) is False
+    assert verify_platform_secret("not-the-secret") is False
 
 
-def test_missing_signature_fails_closed(monkeypatch):
+def test_missing_header_fails_closed(monkeypatch):
     monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
-    assert verify_platform_signature(b"{}", None) is False
+    assert verify_platform_secret(None) is False
 
 
 def test_missing_secret_fails_closed(monkeypatch):
+    """An unconfigured server must refuse every callback rather than accept all of them."""
     monkeypatch.setattr(settings, "voice_platform_webhook_secret", "", raising=False)
-    body = b"{}"
-    assert verify_platform_signature(body, sign(body)) is False
-
-
-# --- Route-level: invalid signature never reaches the handler logic -----------------
+    assert verify_platform_secret(SECRET) is False
+    assert verify_platform_secret("") is False
 
 
 def test_invalid_signature_is_401(authed_client, monkeypatch):
@@ -58,7 +58,7 @@ def test_invalid_signature_is_401(authed_client, monkeypatch):
     response = authed_client.post(
         f"{V1}/voice-webhooks/platform/events",
         content=body,
-        headers={"Content-Type": "application/json", "X-Vapi-Signature": "wrong"},
+        headers={"Content-Type": "application/json", "X-Vapi-Secret": "wrong"},
     )
 
     assert response.status_code == 401
@@ -79,7 +79,7 @@ def test_org_is_resolved_from_our_own_call_row_not_the_payload(authed_client, fa
             "message": {
                 "type": "tool-calls",
                 "call": {"id": "provider-call-xyz", "metadata": {"call_id": "call-1", "organization_id": "attacker-claimed-org"}},
-                "toolCalls": [
+                "toolCallList": [
                     {"id": "tc-1", "function": {"name": "check_consent", "arguments": {"contact_id": "contact-1"}}}
                 ],
             }
@@ -89,7 +89,7 @@ def test_org_is_resolved_from_our_own_call_row_not_the_payload(authed_client, fa
     response = authed_client.post(
         f"{V1}/voice-webhooks/platform/events",
         content=body,
-        headers={"Content-Type": "application/json", "X-Vapi-Signature": sign(body)},
+        headers={"Content-Type": "application/json", "X-Vapi-Secret": sign(body)},
     )
 
     assert response.status_code == 200
@@ -110,7 +110,7 @@ def test_unknown_call_id_is_ignored_not_errored(authed_client, fake_db, monkeypa
     response = authed_client.post(
         f"{V1}/voice-webhooks/platform/events",
         content=body,
-        headers={"Content-Type": "application/json", "X-Vapi-Signature": sign(body)},
+        headers={"Content-Type": "application/json", "X-Vapi-Secret": sign(body)},
     )
 
     assert response.status_code == 200
@@ -142,7 +142,7 @@ def test_a_second_terminal_event_for_an_already_finalized_call_does_not_double_f
     response = authed_client.post(
         f"{V1}/voice-webhooks/platform/events",
         content=body,
-        headers={"Content-Type": "application/json", "X-Vapi-Signature": sign(body)},
+        headers={"Content-Type": "application/json", "X-Vapi-Secret": sign(body)},
     )
 
     assert response.status_code == 200
@@ -173,7 +173,7 @@ def test_status_update_finalizes_a_completed_call(authed_client, fake_db, monkey
     response = authed_client.post(
         f"{V1}/voice-webhooks/platform/events",
         content=body,
-        headers={"Content-Type": "application/json", "X-Vapi-Signature": sign(body)},
+        headers={"Content-Type": "application/json", "X-Vapi-Secret": sign(body)},
     )
 
     assert response.status_code == 200
@@ -182,3 +182,90 @@ def test_status_update_finalizes_a_completed_call(authed_client, fake_db, monkey
     assert payload["duration_seconds"] == 42
     # lead_id is None on this call, so finalize_call should not attempt an activities insert.
     assert not [c for c in fake_db.calls if c[0] == "POST" and c[1] == "activities"]
+
+
+# --- The tool-call wire shape ---------------------------------------------------------------
+#
+# Vapi sends `toolCallList` and expects `name` + `toolCallId` + a string `result` back. The
+# first version of this read `toolCalls` and returned an object, so no tool ever ran and
+# nothing reported an error -- the agent simply behaved as if it had no tools at all.
+
+
+def _tool_call_body(key: str = "toolCallList", arguments=None):
+    return json.dumps(
+        {
+            "message": {
+                "type": "tool-calls",
+                "call": {"id": "provider-call-1", "metadata": {"call_id": "call-1"}},
+                key: [
+                    {
+                        "id": "tc-1",
+                        "type": "function",
+                        "function": {
+                            "name": "check_consent",
+                            "arguments": {"contact_id": "contact-1"} if arguments is None else arguments,
+                        },
+                    }
+                ],
+            }
+        }
+    ).encode()
+
+
+def _post(authed_client, body):
+    return authed_client.post(
+        f"{V1}/voice-webhooks/platform/events",
+        content=body,
+        headers={"Content-Type": "application/json", "X-Vapi-Secret": sign(body)},
+    )
+
+
+def test_a_tool_call_dispatches_and_answers_in_the_shape_vapi_expects(
+    authed_client, fake_db, monkeypatch
+):
+    monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
+    fake_db.responses["GET calls"] = FakeResult(
+        {"id": "call-1", "organization_id": "real-org", "voice_agent_id": "va-1"}
+    )
+    fake_db.responses["GET voice_agents"] = FakeResult({"data_access": {"tools": {}}})
+    fake_db.responses["GET contacts"] = FakeResult({"ai_call_consent": True})
+
+    response = _post(authed_client, _tool_call_body())
+
+    assert response.status_code == 200
+    result = response.json()["results"][0]
+    assert result["toolCallId"] == "tc-1"
+    assert result["name"] == "check_consent"
+    # A string, not an object -- that is what the platform reads back to the model.
+    assert isinstance(result["result"], str)
+    assert json.loads(result["result"]) == {"consented": True}
+
+
+def test_the_older_toolcalls_spelling_still_dispatches(authed_client, fake_db, monkeypatch):
+    """Belt and braces: an account still sending the previous field name should not go silent."""
+    monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
+    fake_db.responses["GET calls"] = FakeResult(
+        {"id": "call-1", "organization_id": "real-org", "voice_agent_id": "va-1"}
+    )
+    fake_db.responses["GET voice_agents"] = FakeResult({"data_access": {"tools": {}}})
+    fake_db.responses["GET contacts"] = FakeResult({"ai_call_consent": True})
+
+    response = _post(authed_client, _tool_call_body(key="toolCalls"))
+
+    assert response.json()["results"][0]["toolCallId"] == "tc-1"
+
+
+def test_arguments_arriving_as_a_json_string_are_parsed(authed_client, fake_db, monkeypatch):
+    """Tool arguments come from a model, and are sometimes handed over already serialised."""
+    monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
+    fake_db.responses["GET calls"] = FakeResult(
+        {"id": "call-1", "organization_id": "real-org", "voice_agent_id": "va-1"}
+    )
+    fake_db.responses["GET voice_agents"] = FakeResult({"data_access": {"tools": {}}})
+    fake_db.responses["GET contacts"] = FakeResult({"ai_call_consent": True})
+
+    response = _post(authed_client, _tool_call_body(arguments='{"contact_id": "contact-1"}'))
+
+    assert json.loads(response.json()["results"][0]["result"]) == {"consented": True}
+    params = [c for c in fake_db.calls if c[0] == "GET" and c[1] == "contacts"][0][2]["params"]
+    assert params["id"] == "eq.contact-1"
