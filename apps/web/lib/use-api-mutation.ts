@@ -14,6 +14,10 @@ import { ApiError } from "@/lib/api";
  *
  * Pass `errorTitle` for the headline; the API's Problem Details `detail` (and any field
  * errors) become the description. Supplying your own `onError` overrides this entirely.
+ *
+ * To show a change before the server has answered, let `onMutate` make it and return a function
+ * that takes it back (see `changeNow` in lib/optimistic.ts). It is called when the write is
+ * refused, before the message appears.
  */
 export function useApiMutation<TData = unknown, TVariables = void, TContext = unknown>(
   options: UseMutationOptions<TData, Error, TVariables, TContext> & { errorTitle?: string }
@@ -25,6 +29,8 @@ export function useApiMutation<TData = unknown, TVariables = void, TContext = un
     // Spread rather than naming the parameters: react-query has added arguments to this
     // callback across minor versions, and a fixed arity silently drops them.
     onError: (...args) => {
+      const undo: unknown = args[2];
+      if (typeof undo === "function") undo();
       if (onError) return onError(...args);
       toast.error(errorTitle, { description: describeError(args[0]) });
     },

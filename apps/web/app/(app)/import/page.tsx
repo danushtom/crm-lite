@@ -1,8 +1,8 @@
 "use client";
 
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Skeleton, cn } from "@dracara/ui";
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Skeleton, cn, liftOnHover } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, FileUp, Loader2, Target, UsersRound } from "lucide-react";
+import { AlertTriangle, Building2, CheckCircle2, FileUp, Loader2, Target, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useRef, useState } from "react";
@@ -24,6 +24,8 @@ import {
   type ImportRowResult,
 } from "@/lib/imports";
 import { selectClass } from "@/components/shared/entity-drawer";
+import { BackLink } from "@/components/shared/record";
+import { ErrorState } from "@/components/shared/states";
 import { describeError } from "@/lib/use-api-mutation";
 
 const KINDS: { kind: ImportKind; title: string; blurb: string; icon: typeof Building2; href: string }[] = [
@@ -41,7 +43,7 @@ type Stage =
 
 export default function ImportPage() {
   return (
-    <Suspense fallback={<Skeleton className="h-64 w-full max-w-4xl" />}>
+    <Suspense fallback={<Skeleton className="h-64 w-full" />}>
       <ImportWizard />
     </Suspense>
   );
@@ -59,8 +61,10 @@ function ImportWizard() {
   const [mapping, setMapping] = useState<ColumnMapping>({});
   const [results, setResults] = useState<ImportRowResult[]>([]);
   const cancelled = useRef(false);
+  /** A file is being held over the field. */
+  const [over, setOver] = useState(false);
 
-  const { data: catalog, isLoading } = useQuery({
+  const { data: catalog, error: catalogError, refetch } = useQuery({
     queryKey: ["import-fields"],
     queryFn: () => apiFetch<ImportCatalog>("/imports/fields"),
     staleTime: Infinity,
@@ -137,12 +141,10 @@ function ImportWizard() {
   }
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="space-y-6">
       <div className="space-y-1">
-        <Link href={meta.href} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="h-3.5 w-3.5" /> {meta.title}
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Import from CSV</h1>
+        <BackLink href={meta.href}>{meta.title}</BackLink>
+        <h2 className="text-lg font-semibold tracking-tight">Import from CSV</h2>
         <p className="text-sm text-muted-foreground">
           Export from your old CRM or spreadsheet as CSV, then map its columns here. Existing companies,
           contacts and leads are matched rather than duplicated, so it is safe to import a file twice.
@@ -151,7 +153,7 @@ function ImportWizard() {
 
       {stage.step === "upload" ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="What are you importing?">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" role="radiogroup" aria-label="What are you importing?">
             {KINDS.map(({ kind: k, title, blurb, icon: Icon }) => (
               <button
                 key={k}
@@ -160,7 +162,8 @@ function ImportWizard() {
                 aria-checked={kind === k}
                 onClick={() => chooseKind(k)}
                 className={cn(
-                  "rounded-xl border bg-card p-4 text-left transition hover:border-[hsl(var(--primary))]",
+                  "rounded-xl border bg-card p-4 text-left focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/35",
+                  liftOnHover,
                   kind === k ? "border-[hsl(var(--primary))] ring-1 ring-[hsl(var(--primary))]" : "border-border"
                 )}
               >
@@ -173,17 +176,27 @@ function ImportWizard() {
 
           <Card>
             <CardContent className="py-6">
-              {isLoading ? (
-                <Skeleton className="h-32 w-full" />
+              {catalogError ? (
+                <ErrorState error={catalogError} what="the import" onRetry={() => void refetch()} />
+              ) : !catalog ? (
+                <Skeleton className="h-40 w-full rounded-xl" />
               ) : (
                 <label
                   htmlFor="csv-file"
-                  onDragOver={(e) => e.preventDefault()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setOver(true);
+                  }}
+                  onDragLeave={() => setOver(false)}
                   onDrop={(e) => {
                     e.preventDefault();
+                    setOver(false);
                     void onFile(e.dataTransfer.files[0]);
                   }}
-                  className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border px-6 py-10 text-center hover:bg-muted/40"
+                  className={cn(
+                    "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border px-6 py-10 text-center transition-[background-color,border-color,transform] duration-200 hover:bg-muted/40",
+                    over && "scale-[1.01] border-primary bg-accent/50"
+                  )}
                 >
                   <FileUp className="h-8 w-8 text-muted-foreground" aria-hidden />
                   <span className="font-medium">Drop a CSV file here, or click to choose one</span>
@@ -249,7 +262,7 @@ function ImportWizard() {
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
               <div
-                className="h-full rounded-full bg-[hsl(var(--primary))] transition-all"
+                className="h-full rounded-full bg-[hsl(var(--primary))] transition-[width] duration-500 ease-out"
                 style={{ width: `${Math.round((stage.done / Math.max(1, stage.total)) * 100)}%` }}
               />
             </div>
@@ -416,7 +429,7 @@ function ResultsStep({
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {tiles.map((t) => (
           <Card key={t.label}>
             <CardContent className="py-4">

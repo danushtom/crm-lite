@@ -37,11 +37,12 @@ export default function LoginInner() {
         router.push(`/login/verify?next=${encodeURIComponent(next)}`);
         return;
       }
+      // The button keeps turning until the workspace is there. It used to be free again while
+      // that was still loading, which looked as if nothing had happened.
       router.push(next);
       router.refresh();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Sign in failed");
-    } finally {
       setLoading(false);
     }
   }
@@ -94,8 +95,12 @@ export default function LoginInner() {
               required
             />
           </Field>
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          <Button type="submit" className={authButtonClass} disabled={loading}>
+          {error ? (
+            <p role="alert" className="text-sm text-destructive animate-in fade-in slide-in-from-top-1 duration-200">
+              {error}
+            </p>
+          ) : null}
+          <Button type="submit" className={authButtonClass} pending={loading}>
             {loading ? "Signing in…" : "Sign in"}
           </Button>
         </form>

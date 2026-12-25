@@ -1,14 +1,19 @@
 "use client";
 
-import { Badge, Button, Card, CardContent, Skeleton, cn } from "@dracara/ui";
+import { Badge, Button, Card, CardContent, Skeleton, cn, enter, stagger } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveRestore, ArrowLeft, Loader2 } from "lucide-react";
+import { ArchiveRestore } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { toast } from "sonner";
-import { apiFetch, apiPage } from "@/lib/api";
+import { BackLink } from "@/components/shared/record";
+import { EmptyState, ErrorState } from "@/components/shared/states";
+import { TabBar } from "@/components/shared/tab-bar";
+import { apiFetch, apiPage, type Page } from "@/lib/api";
+import { changeNow } from "@/lib/optimistic";
 import { useApiMutation } from "@/lib/use-api-mutation";
+import { writeParams } from "@/lib/use-url-state";
 
 type Kind = "leads" | "opportunities" | "contacts" | "companies";
 
@@ -42,7 +47,7 @@ const when = (iso: string) =>
 
 export default function RecentlyDeletedPage() {
   return (
-    <Suspense fallback={<Skeleton className="h-64 w-full max-w-4xl" />}>
+    <Suspense fallback={<Skeleton className="h-64 w-full" />}>
       <RecentlyDeleted />
     </Suspense>
   );
@@ -50,22 +55,27 @@ export default function RecentlyDeletedPage() {
 
 function RecentlyDeleted() {
   const params = useSearchParams();
-  const router = useRouter();
   const kind = (TABS.find((t) => t.kind === params.get("kind"))?.kind ?? "leads") as Kind;
   const tab = TABS.find((t) => t.kind === kind)!;
   const [page, setPage] = useState(0);
   const qc = useQueryClient();
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ["recently-deleted", kind, page],
+  const key = ["recently-deleted", kind, page];
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: key,
     queryFn: () => apiPage<DeletedRecord>(`/recently-deleted?kind=${kind}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`),
   });
 
   const restore = useApiMutation({
     mutationFn: (record: DeletedRecord) =>
       apiFetch(`/recently-deleted/${kind}/${record.id}/restore`, { method: "POST" }),
-    onSuccess: (_data, record) => {
-      toast.success(`Restored ${record.label}`);
+    onMutate: (record) =>
+      changeNow<Page<DeletedRecord>>(qc, key, (shown) => ({
+        ...shown,
+        items: shown.items.filter((r) => r.id !== record.id),
+      })),
+    onSuccess: (_data, record) => void toast.success(`Restored ${record.label}`),
+    onSettled: () => {
       // The record reappears in its own lists, and anything waiting on it may now be restorable.
       qc.invalidateQueries({ queryKey: ["recently-deleted"] });
       qc.invalidateQueries({ queryKey: [kind] });
@@ -74,55 +84,51 @@ function RecentlyDeleted() {
   });
 
   return (
-    <div className="max-w-4xl space-y-5">
+    <div className="space-y-5">
       <div className="space-y-1">
-        <Link href="/settings" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="h-3.5 w-3.5" /> Settings
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Recently deleted</h1>
+        <BackLink href="/settings">Settings</BackLink>
         <p className="text-sm text-muted-foreground">
           Deleted records are kept and can be restored here. You see what you would have been allowed to delete.
         </p>
       </div>
 
-      <div role="tablist" aria-label="Record type" className="flex flex-wrap gap-1 border-b border-border">
-        {TABS.map((t) => (
-          <button
-            key={t.kind}
-            role="tab"
-            aria-selected={t.kind === kind}
-            onClick={() => {
-              setPage(0);
-              router.replace(`/recently-deleted?kind=${t.kind}`);
-            }}
-            className={cn(
-              "-mb-px border-b-2 px-3 py-2 text-sm font-medium",
-              t.kind === kind ? "border-[hsl(var(--primary))] text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <TabBar
+        label="Record type"
+        tabs={TABS.map((t) => ({ key: t.kind, label: t.label }))}
+        active={kind}
+        onSelect={(next) => {
+          setPage(0);
+          writeParams({ kind: next }, "replace");
+        }}
+      />
 
       {isLoading ? (
-        <Skeleton className="h-40 w-full" />
-      ) : isError ? (
-        <p className="text-sm text-destructive">Could not load deleted {tab.label.toLowerCase()}.</p>
+        <Card className="divide-y divide-border/60" aria-busy aria-label="Loading">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center justify-between px-4 py-3">
+              <div className="space-y-2">
+                <Skeleton className="h-4 w-40" />
+                <Skeleton className="h-3 w-56" />
+              </div>
+              <Skeleton className="h-8 w-24 rounded-full" />
+            </div>
+          ))}
+        </Card>
+      ) : error && !data ? (
+        <Card>
+          <ErrorState error={error} what={`deleted ${tab.label.toLowerCase()}`} onRetry={() => void refetch()} />
+        </Card>
       ) : !data?.items.length ? (
         <Card>
-          <CardContent className="py-10 text-center text-sm text-muted-foreground">
-            {page === 0 ? `No deleted ${tab.label.toLowerCase()}.` : "No more."}
-          </CardContent>
+          <EmptyState icon={ArchiveRestore} title={page === 0 ? `No deleted ${tab.label.toLowerCase()}` : "No more"} />
         </Card>
       ) : (
         <Card>
           <CardContent className="p-0">
             <ul className="divide-y divide-border/60">
-              {data.items.map((record) => {
-                const pending = restore.isPending && restore.variables?.id === record.id;
+              {data.items.map((record, index) => {
                 return (
-                  <li key={record.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <li key={record.id} className={cn("flex flex-wrap items-center gap-3 px-4 py-3", enter)} style={stagger(index)}>
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{record.label}</p>
                       <p className="truncate text-xs text-muted-foreground">
@@ -141,8 +147,8 @@ function RecentlyDeleted() {
                         <Badge variant="secondary">Restore its {record.blocked_by} first</Badge>
                       </Link>
                     ) : (
-                      <Button size="sm" variant="outline" disabled={pending} onClick={() => restore.mutate(record)}>
-                        {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArchiveRestore className="h-3.5 w-3.5" />}
+                      <Button size="sm" variant="outline" onClick={() => restore.mutate(record)}>
+                        <ArchiveRestore className="h-3.5 w-3.5" />
                         Restore
                       </Button>
                     )}

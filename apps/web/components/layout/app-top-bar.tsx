@@ -1,12 +1,13 @@
 "use client";
 
+import { Input, cn } from "@dracara/ui";
+import { notifyManager, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw, Search } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
-import { Search } from "lucide-react";
-import { Button, Input } from "@dracara/ui";
-import { useEffect, useState } from "react";
-import { NotificationBell } from "@/components/layout/notification-bell";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { ExportButton } from "@/components/layout/export-button";
 import { ImportButton } from "@/components/layout/import-button";
+import { NotificationBell } from "@/components/layout/notification-bell";
 
 const TITLE_MAP: { prefix: string; title: string }[] = [
   { prefix: "/dashboard", title: "Dashboard" },
@@ -25,70 +26,119 @@ const TITLE_MAP: { prefix: string; title: string }[] = [
   { prefix: "/leads", title: "Leads" },
 ];
 
-/** List pages that read `?q=` to seed their own search box. */
-const SEARCHABLE_LISTS = ["/contacts", "/leads", "/companies"];
-
-function pageTitle(pathname: string): string {
+export function pageTitle(pathname: string): string {
   const hit = TITLE_MAP.find((t) => pathname === t.prefix || pathname.startsWith(t.prefix + "/"));
   return hit?.title ?? "Dracara";
 }
 
+/** List pages that read `?q=`, and what each one searches. */
+const SEARCHABLE_LISTS: Record<string, string> = {
+  "/contacts": "contacts",
+  "/leads": "leads",
+  "/opportunities": "opportunities",
+  "/companies": "companies",
+};
+
 /**
- * Where a global search lands. There is no cross-entity search endpoint, so rather than
- * pretend otherwise this searches the list you are already on, and falls back to Contacts.
+ * Searches the list you are on, and contacts from everywhere else. There is no search across
+ * everything, so the box says what it does search instead of promising all three.
  */
-function searchTarget(pathname: string): string {
-  return SEARCHABLE_LISTS.find((p) => pathname.startsWith(p)) ?? "/contacts";
+export function GlobalSearch({ className }: { className?: string }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const target = Object.keys(SEARCHABLE_LISTS).find((p) => pathname.startsWith(p)) ?? "/contacts";
+  const label = `Search ${SEARCHABLE_LISTS[target]}`;
+
+  // The list has a search box of its own, right below this one.
+  if (pathname === target) return null;
+
+  return (
+    <form
+      role="search"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const term = query.trim();
+        if (!term) return;
+        router.push(`${target}?q=${encodeURIComponent(term)}`);
+        setQuery("");
+      }}
+      className={cn("relative", className)}
+    >
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder={`${label}…`}
+        aria-label={label}
+        enterKeyHint="search"
+        className="h-9 rounded-full bg-muted/40 pl-9 shadow-none focus-visible:bg-card"
+      />
+    </form>
+  );
+}
+
+/**
+ * When what is on screen was loaded, and a way to load it again.
+ *
+ * This used to be the time at which the page was opened, set once, whatever was loaded after.
+ */
+function Freshness() {
+  const client = useQueryClient();
+  const cache = client.getQueryCache();
+
+  const subscribe = useCallback(
+    (changed: () => void) => cache.subscribe(notifyManager.batchCalls(changed)),
+    [cache]
+  );
+  /** "1" or "0" for loading, then the time of the oldest data in use. Text, so it compares. */
+  const state = useSyncExternalStore(
+    subscribe,
+    () => {
+      const used = cache.findAll({ type: "active" }).filter((q) => q.queryKey[0] !== "notifications");
+      const loading = used.some((q) => q.state.fetchStatus === "fetching");
+      const times = used.map((q) => q.state.dataUpdatedAt).filter(Boolean);
+      // To the minute, which is all that is shown: anything finer would only redraw.
+      return `${loading ? 1 : 0}:${times.length ? Math.floor(Math.min(...times) / 60_000) : 0}`;
+    },
+    () => "0:0"
+  );
+  const [loading, minute] = state.split(":").map(Number);
+
+  return (
+    <button
+      type="button"
+      title="Load again"
+      aria-label="Load again"
+      onClick={() => void client.refetchQueries({ type: "active" })}
+      className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+    >
+      <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} aria-hidden />
+      <span className="hidden tabular-nums xl:inline">
+        {loading
+          ? "Updating…"
+          : minute
+            ? `Updated ${new Date(minute * 60_000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`
+            : "Refresh"}
+      </span>
+    </button>
+  );
 }
 
 export function AppTopBar() {
-  const pathname = usePathname();
-  const router = useRouter();
-  const title = pageTitle(pathname);
-  const [query, setQuery] = useState("");
-  const [updatedLabel, setUpdatedLabel] = useState("—");
-
-  useEffect(() => {
-    const now = new Date();
-    setUpdatedLabel(now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
-  }, []);
+  const title = pageTitle(usePathname());
 
   return (
-    <header className="sticky top-0 z-20 border-b border-border/80 bg-card/90 backdrop-blur-md">
-      <div className="flex flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center lg:justify-between lg:px-6 lg:py-3.5">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[hsl(var(--foreground))] lg:text-[1.75rem]">{title}</h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 lg:flex-col lg:items-end xl:flex-row xl:items-center">
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground lg:order-last xl:order-none">
-            <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
-            Last updated <span suppressHydrationWarning>{updatedLabel}</span>
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <NotificationBell />
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const term = query.trim();
-                if (!term) return;
-                router.push(`${searchTarget(pathname)}?q=${encodeURIComponent(term)}`);
-              }}
-              className="relative min-w-[180px] flex-1 md:min-w-[240px] lg:w-72 xl:w-80"
-            >
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search contacts, leads, companies…"
-                aria-label="Search"
-                className="h-9 rounded-lg border-border bg-muted/30 pl-9 shadow-inner"
-              />
-            </form>
-            <ImportButton />
-            <ExportButton />
-          </div>
-        </div>
+    <header className="border-b border-border bg-card/90 backdrop-blur-md">
+      <div className="flex h-14 items-center gap-3 px-4 lg:px-6">
+        <h1 key={title} className="min-w-0 flex-1 truncate text-xl font-semibold tracking-tight text-foreground animate-in fade-in slide-in-from-left-1 duration-300">
+          {title}
+        </h1>
+        <Freshness />
+        <GlobalSearch className="w-52 lg:w-72" />
+        <ImportButton />
+        <ExportButton />
+        <NotificationBell />
       </div>
     </header>
   );

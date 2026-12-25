@@ -12,13 +12,15 @@ import {
   Input,
   Skeleton,
   cn,
+  liftOnHover,
 } from "@dracara/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, ExternalLink, Loader2, Minus, Plus } from "lucide-react";
-import Link from "next/link";
+import { Check, ExternalLink, Loader2, Minus, Plus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { BackLink } from "@/components/shared/record";
+import { ErrorState } from "@/components/shared/states";
 import { apiFetch } from "@/lib/api";
 import { BILLING_QUERY_KEY, FEATURE_LABELS, useBilling } from "@/lib/billing";
 import { useApiMutation } from "@/lib/use-api-mutation";
@@ -29,7 +31,7 @@ const formatDate = (iso: string | null) =>
 
 export default function BillingPage() {
   return (
-    <Suspense fallback={<Skeleton className="h-64 w-full max-w-5xl" />}>
+    <Suspense fallback={<Skeleton className="h-64 w-full" />}>
       <BillingInner />
     </Suspense>
   );
@@ -38,7 +40,7 @@ export default function BillingPage() {
 function BillingInner() {
   const qc = useQueryClient();
   const params = useSearchParams();
-  const { data, isLoading, isError } = useBilling();
+  const { data, error, refetch } = useBilling();
   const returnedFromCheckout = params.get("checkout") === "success";
 
   // The subscription is recorded by Dodo's webhook, which can land a few seconds after the
@@ -61,24 +63,29 @@ function BillingInner() {
   }, [awaitingWebhook, data?.has_subscription, qc]);
 
   return (
-    <div className="max-w-5xl space-y-6">
+    <div className="space-y-6">
       <div className="space-y-1">
-        <Link href="/settings" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="h-3.5 w-3.5" /> Settings
-        </Link>
-        <h1 className="text-xl font-semibold tracking-tight">Plan &amp; billing</h1>
+        <BackLink href="/settings">Settings</BackLink>
+        <h2 className="text-lg font-semibold tracking-tight">Plan &amp; billing</h2>
         <p className="text-sm text-muted-foreground">
           Priced per active user, billed monthly. Payments are processed by Dodo Payments, which
           also handles sales tax and invoices.
         </p>
       </div>
 
-      {isLoading ? (
-        <Skeleton className="h-40 w-full" />
-      ) : isError || !data ? (
+      {error && !data ? (
         <Card>
-          <CardContent className="py-6 text-sm text-destructive">Could not load billing details.</CardContent>
+          <ErrorState error={error} what="your plan" onRetry={() => void refetch()} />
         </Card>
+      ) : !data ? (
+        <div className="space-y-4" aria-busy aria-label="Loading">
+          <Skeleton className="h-40 w-full rounded-xl" />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-56 w-full rounded-xl" />
+            ))}
+          </div>
+        </div>
       ) : (
         <>
           {awaitingWebhook ? (
@@ -127,13 +134,13 @@ function CurrentPlanCard({ billing }: { billing: BillingOverview }) {
           </CardTitle>
         </div>
         {billing.can_manage && billing.has_subscription ? (
-          <Button variant="outline" size="sm" onClick={() => openPortal.mutate()} disabled={openPortal.isPending}>
-            {openPortal.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
+          <Button variant="outline" size="sm" onClick={() => openPortal.mutate()} pending={openPortal.isPending}>
+            {openPortal.isPending ? null : <ExternalLink className="h-3.5 w-3.5" />}
             Invoices &amp; payment method
           </Button>
         ) : null}
       </CardHeader>
-      <CardContent className="grid gap-6 sm:grid-cols-3">
+      <CardContent className="grid grid-cols-1 gap-6 sm:grid-cols-3">
         <div className="space-y-2">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Seats</p>
           <p className="text-sm">
@@ -142,7 +149,7 @@ function CurrentPlanCard({ billing }: { billing: BillingOverview }) {
           </p>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
-              className={cn("h-full rounded-full", seatPct >= 100 ? "bg-amber-500" : "bg-[hsl(var(--primary))]")}
+              className={cn("h-full rounded-full transition-[width] duration-700 ease-out", seatPct >= 100 ? "bg-amber-500" : "bg-[hsl(var(--primary))]")}
               style={{ width: `${seatPct}%` }}
             />
           </div>
@@ -229,11 +236,11 @@ function PlanPicker({ billing }: { billing: BillingOverview }) {
             <label htmlFor="seats" className="text-sm font-medium">
               Seats
             </label>
-            <div className="flex items-center rounded-lg border border-input">
+            <div className="flex items-center rounded-full border border-input bg-card p-0.5">
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-9 w-9 rounded-r-none"
+                className="h-8 w-8"
                 onClick={() => setSeats((s) => Math.max(minSeats, s - 1))}
                 disabled={seats <= minSeats}
                 aria-label="Fewer seats"
@@ -252,12 +259,12 @@ function PlanPicker({ billing }: { billing: BillingOverview }) {
                   if (Number.isFinite(n)) setSeats(Math.min(1000, Math.max(1, n)));
                 }}
                 onBlur={() => setSeats((s) => Math.max(minSeats, s))}
-                className="h-9 w-16 rounded-none border-0 text-center tabular-nums"
+                className="h-8 w-14 border-0 px-1 text-center tabular-nums shadow-none"
               />
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-9 w-9 rounded-l-none"
+                className="h-8 w-8"
                 onClick={() => setSeats((s) => Math.min(1000, s + 1))}
                 aria-label="More seats"
               >
@@ -268,12 +275,12 @@ function PlanPicker({ billing }: { billing: BillingOverview }) {
         ) : null}
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {billing.plans.map((plan) => {
           const current = isCurrent(plan);
           const onPlan = billing.has_subscription && billing.plan === plan.id;
           return (
-            <Card key={plan.id} className={cn("flex flex-col", onPlan && "border-[hsl(var(--primary))] ring-1 ring-[hsl(var(--primary))]")}>
+            <Card key={plan.id} className={cn("flex flex-col", liftOnHover, onPlan && "border-[hsl(var(--primary))] ring-1 ring-[hsl(var(--primary))]")}>
               <CardHeader className="space-y-2">
                 <div className="flex items-center justify-between">
                   <CardTitle className="text-base">{plan.name}</CardTitle>
@@ -297,6 +304,7 @@ function PlanPicker({ billing }: { billing: BillingOverview }) {
                   <Button
                     className="w-full"
                     variant={onPlan ? "outline" : "default"}
+                    pending={pending && (checkout.variables ?? changePlan.variables) === plan.id}
                     disabled={pending || current || !plan.available}
                     onClick={() => (billing.has_subscription ? changePlan : checkout).mutate(plan.id)}
                   >

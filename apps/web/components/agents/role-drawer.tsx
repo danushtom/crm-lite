@@ -1,13 +1,13 @@
 "use client";
 
-import { Button } from "@dracara/ui";
+import { Button, Skeleton } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ShieldPlus, Trash2 } from "lucide-react";
+import { ShieldPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { useApiMutation } from "@/lib/use-api-mutation";
-import { EntityDrawer, Field, TextField, labelClass } from "@/components/shared/entity-drawer";
+import { DrawerDelete, EntityDrawer, Field, TextField, labelClass } from "@/components/shared/entity-drawer";
 import type { Role } from "@dracara/types";
 
 type Permission = { resource: string; action: string; description: string };
@@ -120,16 +120,7 @@ export function RoleDrawer({ role, trigger }: { role?: Role; trigger: React.Reac
       onSubmit={() => save.mutate()}
       destructiveAction={
         isEdit ? (
-          <Button
-            type="button"
-            variant="ghost"
-            className="text-destructive hover:text-destructive"
-            disabled={del.isPending}
-            onClick={() => del.mutate()}
-          >
-            <Trash2 className="mr-2 h-4 w-4" />
-            Delete role
-          </Button>
+          <DrawerDelete pending={del.isPending} onConfirm={() => del.mutate()} />
         ) : undefined
       }
     >
@@ -179,7 +170,9 @@ export function RoleDrawer({ role, trigger }: { role?: Role; trigger: React.Reac
               </div>
             </div>
           ))}
-          {!catalog ? <p className="text-xs text-muted-foreground">Loading…</p> : null}
+          {!catalog
+            ? [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-5 w-2/3" />)
+            : null}
         </div>
       </Field>
     </EntityDrawer>

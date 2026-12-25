@@ -40,4 +40,18 @@ export function timezoneOptions(current?: string | null): string[] {
   return Array.from(all).sort();
 }
 
+/**
+ * Whether two names mean the same zone. Browsers still report some old ones, such as
+ * "Asia/Calcutta", and people who had chosen "Asia/Kolkata" were told to switch to it.
+ */
+export function sameTimezone(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    const canonical = (zone: string) => new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone;
+    return canonical(a) === canonical(b);
+  } catch {
+    return false;
+  }
+}
+
 export const timezoneLabel = (zone: string) => zone.replaceAll("_", " ");

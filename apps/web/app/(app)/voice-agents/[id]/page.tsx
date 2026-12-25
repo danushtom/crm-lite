@@ -1,15 +1,18 @@
 "use client";
 
 import type { PhoneNumber, VoiceAgent, VoiceAgentDataAccess, VoiceScript } from "@dracara/types";
-import { Badge, Button, Card, CardContent, Skeleton, cn, primaryButton } from "@dracara/ui";
+import { Badge, Button, Card, CardContent, ConfirmDialog, Skeleton, cn } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Database, FileText, Loader2, Pause, Phone, PhoneCall, Play, Trash2 } from "lucide-react";
-import Link from "next/link";
+import { Pause, Phone, PhoneCall, Play, Trash2 } from "lucide-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { selectClass } from "@/components/shared/entity-drawer";
+import { BackLink } from "@/components/shared/record";
+import { SaveBar } from "@/components/shared/save-bar";
+import { ErrorState } from "@/components/shared/states";
+import { TabBar } from "@/components/shared/tab-bar";
 import { AgentAvatar } from "@/components/voice-agents/agent-avatar";
 import { AgentDocuments } from "@/components/voice-agents/agent-documents";
 import { AgentCallLog } from "@/components/voice-agents/agent-call-log";
@@ -19,14 +22,15 @@ import { EMPTY_SCRIPT, ScriptBuilder } from "@/components/voice-agents/script-bu
 import { ScriptPreviewPanel } from "@/components/voice-agents/script-preview";
 import { agentStatus, goalLabel } from "@/lib/voice-agents";
 import { useApiMutation } from "@/lib/use-api-mutation";
+import { writeParams } from "@/lib/use-url-state";
 
 type Tab = "script" | "data" | "knowledge" | "calls";
 
-const TABS: { key: Tab; label: string; icon: typeof FileText }[] = [
-  { key: "script", label: "Script", icon: FileText },
-  { key: "data", label: "Data access", icon: Database },
-  { key: "knowledge", label: "Knowledge", icon: FileText },
-  { key: "calls", label: "Calls", icon: PhoneCall },
+const TABS: { key: Tab; label: string }[] = [
+  { key: "script", label: "Script" },
+  { key: "data", label: "Data access" },
+  { key: "knowledge", label: "Knowledge" },
+  { key: "calls", label: "Calls" },
 ];
 
 export default function AgentPage() {
@@ -41,10 +45,11 @@ function AgentDetail() {
   const { id } = useParams<{ id: string }>();
   const params = useSearchParams();
   const router = useRouter();
+  const [removing, setRemoving] = useState(false);
   const qc = useQueryClient();
   const [tab, setTab] = useState<Tab>((TABS.find((t) => t.key === params.get("tab"))?.key ?? "script") as Tab);
 
-  const { data: agent, isLoading, isError } = useQuery({
+  const { data: agent, error, refetch } = useQuery({
     queryKey: ["voice-agents", id],
     queryFn: () => apiFetch<VoiceAgent>(`/voice-agents/${id}`),
   });
@@ -129,7 +134,14 @@ function AgentDetail() {
     },
   });
 
-  if (isLoading || !draft) {
+  if (error && !agent) {
+    return (
+      <Card>
+        <ErrorState error={error} what="this agent" onRetry={() => void refetch()} />
+      </Card>
+    );
+  }
+  if (!agent || !draft) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-24 w-full" />
@@ -137,21 +149,14 @@ function AgentDetail() {
       </div>
     );
   }
-  if (isError || !agent) {
-    return <p className="text-sm text-destructive">Could not load this agent.</p>;
-  }
+  
 
   const status = agentStatus(agent);
   const assignedNumber = numbers.find((n) => n.id === agent.phone_number_id);
 
   return (
     <div className="space-y-5 pb-24">
-      <Link
-        href="/voice-agents"
-        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" /> AI team
-      </Link>
+      <BackLink href="/voice-agents">AI team</BackLink>
 
       {/* --- Who this is ------------------------------------------------------------------ */}
       <Card>
@@ -164,7 +169,7 @@ function AgentDetail() {
           />
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-semibold tracking-tight">{agent.persona_name || agent.name}</h1>
+              <h2 className="text-xl font-semibold tracking-tight">{agent.persona_name || agent.name}</h2>
               <Badge variant={status.tone === "ready" ? "secondary" : "outline"}>{status.label}</Badge>
             </div>
             <p className="text-sm text-muted-foreground">
@@ -182,7 +187,7 @@ function AgentDetail() {
               <PlaceCallDrawer
                 agent={agent}
                 trigger={
-                  <Button className={primaryButton} size="sm">
+                  <Button variant="navy" size="sm">
                     <PhoneCall className="h-3.5 w-3.5" />
                     Place a call
                   </Button>
@@ -234,31 +239,18 @@ function AgentDetail() {
       </Card>
 
       {/* --- Tabs ----------------------------------------------------------------------- */}
-      <div role="tablist" aria-label="Agent configuration" className="flex flex-wrap gap-1 border-b border-border">
-        {TABS.map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => {
-              setTab(key);
-              router.replace(`/voice-agents/${id}?tab=${key}`);
-            }}
-            className={cn(
-              "-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium",
-              tab === key
-                ? "border-[hsl(var(--primary))] text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            {label}
-          </button>
-        ))}
-      </div>
+      <TabBar
+        label="Agent configuration"
+        tabs={TABS}
+        active={tab}
+        onSelect={(key) => {
+          setTab(key as Tab);
+          writeParams({ tab: key }, "replace");
+        }}
+      />
 
       {tab === "script" ? (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <Card>
             <CardContent className="py-5">
               <ScriptBuilder script={draft.script} onChange={(script) => setDraft({ ...draft, script })} />
@@ -315,30 +307,27 @@ function AgentDetail() {
       {tab === "calls" ? <AgentCallLog agentId={agent.id} /> : null}
 
       {/* --- Save bar ------------------------------------------------------------------- */}
-      {dirty ? (
-        <div className="sticky bottom-4 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-2.5 shadow-lg">
-          <span className="text-sm">Unsaved changes to this agent&apos;s script.</span>
-          <Button variant="ghost" size="sm" onClick={() => setDraft(saved)} disabled={save.isPending}>
-            Discard
-          </Button>
-          <Button className={primaryButton} size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
-            {save.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            Save and re-brief
-          </Button>
-        </div>
-      ) : null}
+      <SaveBar dirty={dirty} pending={save.isPending} onSave={() => save.mutate()} onDiscard={() => setDraft(saved)} />
 
       <div className="border-t border-border/60 pt-4">
         <Button
           variant="ghost"
           size="sm"
           className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          disabled={remove.isPending}
-          onClick={() => remove.mutate()}
+          onClick={() => setRemoving(true)}
         >
           <Trash2 className="h-3.5 w-3.5" />
           Remove from the team
         </Button>
+        <ConfirmDialog
+          open={removing}
+          onOpenChange={setRemoving}
+          title={`Remove ${agent.persona_name || agent.name} from the team?`}
+          description="The agent stops answering at once. Its script goes with it; the calls it made stay in the history."
+          action="Remove agent"
+          pending={remove.isPending}
+          onConfirm={() => remove.mutate()}
+        />
       </div>
     </div>
   );

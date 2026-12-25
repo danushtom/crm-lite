@@ -2,13 +2,13 @@
 
 import { Button } from "@dracara/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { FileText, Paperclip, Plus, Trash2 } from "lucide-react";
+import { FileText, Paperclip, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
-import { compactPayload } from "@/lib/forms";
+import { changedFields, compactPayload } from "@/lib/forms";
 import { useApiMutation } from "@/lib/use-api-mutation";
-import { EntityDrawer, SelectField, TextField } from "@/components/shared/entity-drawer";
+import { DrawerDelete, EntityDrawer, SelectField, TextField } from "@/components/shared/entity-drawer";
 
 export type ProposalSummary = {
   id: string;
@@ -43,6 +43,18 @@ const EMPTY = {
 
 type Form = typeof EMPTY;
 
+function toForm(proposal: ProposalSummary): Form {
+  return {
+    title: proposal.title ?? "",
+    status: proposal.status ?? "draft",
+    quoted_price: proposal.quoted_price == null ? "" : String(proposal.quoted_price),
+    figma_url: proposal.figma_url ?? "",
+    github_url: proposal.github_url ?? "",
+    loom_url: proposal.loom_url ?? "",
+    change_notes: proposal.change_notes ?? "",
+  };
+}
+
 /**
  * Create a proposal version, or move an existing one through its lifecycle.
  *
@@ -68,19 +80,7 @@ export function ProposalDrawer({
   useEffect(() => {
     if (!open) return;
     setFile(null);
-    setForm(
-      proposal
-        ? {
-            title: proposal.title ?? "",
-            status: proposal.status ?? "draft",
-            quoted_price: proposal.quoted_price == null ? "" : String(proposal.quoted_price),
-            figma_url: proposal.figma_url ?? "",
-            github_url: proposal.github_url ?? "",
-            loom_url: proposal.loom_url ?? "",
-            change_notes: proposal.change_notes ?? "",
-          }
-        : EMPTY
-    );
+    setForm(proposal ? toForm(proposal) : EMPTY);
   }, [open, proposal]);
 
   const set = <K extends keyof Form>(key: K, value: string) =>
@@ -95,14 +95,14 @@ export function ProposalDrawer({
   const save = useApiMutation({
     errorTitle: editing ? "Could not save proposal" : "Could not create proposal",
     mutationFn: () => {
-      const body = compactPayload({
-        title: form.title.trim(),
-        status: form.status,
-        quoted_price: form.quoted_price ? Number(form.quoted_price) : "",
-        figma_url: form.figma_url,
-        github_url: form.github_url,
-        loom_url: form.loom_url,
-        change_notes: form.change_notes,
+      const fields = (values: Form) => ({
+        title: values.title.trim(),
+        status: values.status,
+        quoted_price: values.quoted_price ? Number(values.quoted_price) : "",
+        figma_url: values.figma_url,
+        github_url: values.github_url,
+        loom_url: values.loom_url,
+        change_notes: values.change_notes,
       });
       if (!editing) {
         if (file) {
@@ -119,12 +119,14 @@ export function ProposalDrawer({
         // The server allocates the version number.
         return apiFetch(`/opportunities/${opportunityId}/proposals`, {
           method: "POST",
-          body: JSON.stringify(body),
+          body: JSON.stringify(compactPayload(fields(form))),
         });
       }
       return apiFetch(`/proposals/${proposal!.id}`, {
         method: "PATCH",
-        body: JSON.stringify(body),
+        // The delete below had this; the edit overwrote what others had changed meanwhile.
+        headers: proposal!.row_version ? { "If-Match": `"${proposal!.row_version}"` } : undefined,
+        body: JSON.stringify(changedFields(fields(toForm(proposal!)), fields(form))),
       });
     },
     onSuccess: () => {
@@ -153,7 +155,7 @@ export function ProposalDrawer({
   const isDraft = proposal?.status === "draft";
 
   const defaultTrigger = (
-    <Button className="gap-2 bg-[#0B7FB3] hover:bg-[#096892]">
+    <Button size="sm" variant="navy">
       <Plus className="h-4 w-4" />
       New proposal
     </Button>
@@ -178,21 +180,15 @@ export function ProposalDrawer({
       onSubmit={() => save.mutate()}
       destructiveAction={
         editing ? (
-          <Button
-            type="button"
-            variant="ghost"
-            className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
-            disabled={!isDraft || remove.isPending}
-            title={
-              isDraft
-                ? undefined
-                : "A proposal that has been sent is part of the deal record; mark it rejected instead."
-            }
-            onClick={() => remove.mutate()}
-          >
-            <Trash2 className="h-4 w-4" />
-            Delete draft
-          </Button>
+          isDraft ? (
+            <DrawerDelete pending={remove.isPending} onConfirm={() => remove.mutate()} />
+          ) : (
+            // Said in words: the reason used to be in a tooltip on a button that was switched off,
+            // where nobody could read it.
+            <p className="max-w-56 text-xs text-muted-foreground">
+              A proposal that has been sent stays in the record. Mark it rejected instead.
+            </p>
+          )
         ) : undefined
       }
     >
@@ -218,7 +214,7 @@ export function ProposalDrawer({
           label="Quoted price"
           type="number"
           min={0}
-          step="1000"
+          step="any"
           inputMode="numeric"
           placeholder="450000"
           value={form.quoted_price}

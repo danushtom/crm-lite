@@ -1,40 +1,120 @@
 "use client";
 
+import type { ContactRow, LeadWithOpportunities } from "@dracara/types";
+import { Badge, Button, Card, Skeleton } from "@dracara/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useParams } from "next/navigation";
+import { Briefcase, Building2, Globe, Layers, Linkedin, MapPin, Trophy, Users, Wallet } from "lucide-react";
 import Link from "next/link";
-import { Badge, Button, Skeleton, cardShell, cn } from "@dracara/ui";
-import { ArrowRight, Building2, Globe, Linkedin, MapPin, Users } from "lucide-react";
+import { useParams } from "next/navigation";
 import { useMemo } from "react";
-import type { CompanyRow, ContactRow, LeadWithOpportunities } from "@dracara/types";
-import { apiFetch, apiListAll } from "@/lib/api";
-import { Avatar } from "@/components/shared/avatar";
 import { CompanyDrawer } from "@/components/companies/company-drawer";
 import { CompanyResearchPanel } from "@/components/companies/company-research-panel";
+import { Avatar } from "@/components/shared/avatar";
+import { CountUp } from "@/components/shared/count";
 import { DataTable, type Column } from "@/components/shared/data-table";
 import { KpiCard } from "@/components/shared/kpi-card";
 import { PageSection } from "@/components/shared/page-section";
-import { formatDate } from "@/lib/format";
-import { humanizeEnum } from "@/lib/forms";
+import { BackLink, Meta, RecordHero, RecordHeroSkeleton } from "@/components/shared/record";
+import { EmptyState, ErrorState } from "@/components/shared/states";
+import { apiListAll } from "@/lib/api";
+import { externalHref, formatDate } from "@/lib/format";
 import { leadCurrency, leadStage, leadValue } from "@/lib/leads";
+import { addTo, formatMoney, formatTotals, type CurrencyTotals } from "@/lib/money";
+import { useAllLeads } from "@/lib/queries";
+import { useCompany } from "@/lib/records";
+import { relationStage, stageBadge, labelOf } from "@/lib/stages";
 
-/** Absolute URL for a field users may have typed without a scheme. */
-function externalHref(url: string): string {
-  return url.startsWith("http://") || url.startsWith("https://") ? url : `https://${url}`;
-}
+const CONTACT_COLUMNS: Column<ContactRow>[] = [
+  {
+    key: "name",
+    header: "Name",
+    skeleton: (
+      <div className="flex items-center gap-2.5">
+        <Skeleton className="h-8 w-8 rounded-full" />
+        <Skeleton className="h-4 w-32" />
+      </div>
+    ),
+    cell: (contact) => (
+      <div className="flex items-center gap-2.5">
+        <Link
+          href={`/contacts/${contact.id}`}
+          className="flex items-center gap-2.5 text-[13px] font-semibold text-foreground underline-offset-2 hover:underline"
+        >
+          <Avatar name={contact.full_name} src={contact.avatar_url} />
+          {contact.full_name || "Unknown"}
+        </Link>
+        {contact.is_primary ? (
+          <Badge variant="secondary" className="text-[10px]">
+            Primary
+          </Badge>
+        ) : null}
+      </div>
+    ),
+  },
+  { key: "role", header: "Role", className: "text-muted-foreground", cell: (contact) => contact.role || "—" },
+  {
+    key: "email",
+    header: "Email",
+    skeletonWidth: "w-48",
+    className: "text-muted-foreground",
+    cell: (contact) =>
+      contact.email ? (
+        <a href={`mailto:${contact.email}`} className="hover:text-foreground hover:underline">
+          {contact.email}
+        </a>
+      ) : (
+        "—"
+      ),
+  },
+  {
+    key: "phone",
+    header: "Phone",
+    className: "tabular-nums text-muted-foreground",
+    cell: (contact) =>
+      contact.phone ? (
+        <a href={`tel:${contact.phone.replace(/\s/g, "")}`} className="hover:text-foreground hover:underline">
+          {contact.phone}
+        </a>
+      ) : (
+        "—"
+      ),
+  },
+];
 
-function formatMoney(amount: number | null | undefined, currency: string | undefined): string {
-  if (amount == null) return "—";
-  try {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: currency || "USD",
-      maximumFractionDigits: 0,
-    }).format(Number(amount));
-  } catch {
-    return `${currency ?? ""} ${amount}`;
-  }
-}
+const LEAD_COLUMNS: Column<LeadWithOpportunities>[] = [
+  {
+    key: "type",
+    header: "Project",
+    cell: (lead) => (
+      <Link href={`/leads/${lead.id}`} className="text-[13px] font-semibold text-foreground underline-offset-2 hover:underline">
+        {labelOf(lead.project_type)}
+      </Link>
+    ),
+  },
+  {
+    key: "stage",
+    header: "Stage",
+    skeleton: <Skeleton className="h-5 w-24 rounded-full" />,
+    cell: (lead) => <Badge className={`font-medium ${stageBadge(leadStage(lead))}`}>{labelOf(leadStage(lead))}</Badge>,
+  },
+  { key: "source", header: "Source", className: "text-muted-foreground", cell: (lead) => labelOf(lead.lead_source) },
+  {
+    key: "value",
+    header: "Value",
+    skeletonWidth: "w-20",
+    className: "font-medium tabular-nums",
+    cell: (lead) => (leadValue(lead) ? formatMoney(leadValue(lead), leadCurrency(lead)) : "—"),
+  },
+  {
+    key: "followup",
+    header: "Next follow-up",
+    skeletonWidth: "w-24",
+    className: "text-muted-foreground",
+    cell: (lead) => formatDate(lead.next_followup_date),
+  },
+];
+
+const whole = (n: number) => String(Math.round(n));
 
 /**
  * A company, its people and its deals.
@@ -44,279 +124,117 @@ function formatMoney(amount: number | null | undefined, currency: string | undef
  * only thing you could do with a company was edit its fields in a drawer.
  */
 export default function CompanyDetailPage() {
-  const { id } = useParams() as { id: string };
-
-  const { data: company, isLoading, error } = useQuery({
-    queryKey: ["companies", id],
-    queryFn: () => apiFetch<CompanyRow>(`/companies/${id}`),
-    retry: false,
-  });
-
-  const { data: contacts = [], isLoading: contactsLoading } = useQuery({
+  const { id } = useParams<{ id: string }>();
+  const { data: company, error, refetch } = useCompany(id);
+  const contacts = useQuery({
     queryKey: ["contacts", "by-company", id],
     queryFn: () => apiListAll<ContactRow>(`/contacts?company_id=${id}`),
   });
+  const leadsQuery = useAllLeads();
+  const leads = useMemo(() => (leadsQuery.data ?? []).filter((lead) => lead.company_id === id), [leadsQuery.data, id]);
 
-  const { data: allLeads = [], isLoading: leadsLoading } = useQuery({
-    queryKey: ["leads", "by-company"],
-    queryFn: () => apiListAll<LeadWithOpportunities>("/leads"),
-  });
-
-  const leads = useMemo(() => allLeads.filter((lead) => lead.company_id === id), [allLeads, id]);
-
-  // A lead with no pursuit yet has no stage at all, so it counts as open rather than being
-  // coerced into one of the closed stages.
-  const CLOSED_STAGES = ["won", "lost", "delivery_transition"];
-  const openValue = useMemo(
-    () =>
-      leads
-        .filter((lead) => {
-          const stage = leadStage(lead);
-          return stage === null || !CLOSED_STAGES.includes(stage);
-        })
-        .reduce((sum, lead) => sum + leadValue(lead), 0),
-    [leads]
-  );
-
-  const currency = leads.length > 0 ? leadCurrency(leads[0]) : undefined;
-  const wonCount = leads.filter((lead) => leadStage(lead) === "won").length;
-
-  const contactColumns: Column<ContactRow>[] = [
-    {
-      key: "name",
-      header: "Name",
-      skeletonWidth: "w-40",
-      cell: (contact) => (
-        <div className="flex items-center gap-2.5">
-          <Avatar name={contact.full_name} />
-          <Link
-            href={`/contacts/${contact.id}`}
-            className="text-[13px] font-semibold text-foreground hover:underline hover:underline-offset-2"
-          >
-            {contact.full_name || "Unknown"}
-          </Link>
-          {contact.is_primary ? (
-            <Badge variant="secondary" className="text-[10px]">
-              Primary
-            </Badge>
-          ) : null}
-        </div>
-      ),
-    },
-    { key: "role", header: "Role", cell: (contact) => contact.role || "—" },
-    {
-      key: "email",
-      header: "Email",
-      skeletonWidth: "w-48",
-      cell: (contact) =>
-        contact.email ? (
-          <a href={`mailto:${contact.email}`} className="text-muted-foreground hover:underline">
-            {contact.email}
-          </a>
-        ) : (
-          "—"
-        ),
-    },
-    {
-      key: "phone",
-      header: "Phone",
-      cell: (contact) =>
-        contact.phone ? (
-          <a
-            href={`tel:${contact.phone.replace(/\s/g, "")}`}
-            className="tabular-nums text-muted-foreground hover:underline"
-          >
-            {contact.phone}
-          </a>
-        ) : (
-          "—"
-        ),
-    },
-  ];
-
-  const leadColumns: Column<LeadWithOpportunities>[] = [
-    {
-      key: "stage",
-      header: "Stage",
-      skeletonWidth: "w-28",
-      cell: (lead) => {
-        const stage = leadStage(lead);
-        return stage ? (
-          <Badge variant="outline" className="text-[10px]">
-            {humanizeEnum(stage)}
-          </Badge>
-        ) : (
-          <span className="text-muted-foreground">No pursuit yet</span>
-        );
-      },
-    },
-    { key: "type", header: "Project", cell: (lead) => humanizeEnum(lead.project_type) },
-    {
-      key: "source",
-      header: "Source",
-      cell: (lead) => (
-        <span className="text-muted-foreground">{humanizeEnum(lead.lead_source)}</span>
-      ),
-    },
-    {
-      key: "value",
-      header: "Value",
-      skeletonWidth: "w-20",
-      cell: (lead) => (
-        <span className="tabular-nums">{formatMoney(leadValue(lead), leadCurrency(lead))}</span>
-      ),
-    },
-    {
-      key: "followup",
-      header: "Next follow-up",
-      skeletonWidth: "w-24",
-      cell: (lead) => (
-        <span className="text-muted-foreground">{formatDate(lead.next_followup_date)}</span>
-      ),
-    },
-    {
-      key: "actions",
-      header: <span className="sr-only">Open</span>,
-      className: "text-right",
-      skeletonWidth: "w-12",
-      cell: (lead) => (
-        <Button variant="ghost" size="sm" className="h-8 gap-1 text-xs" asChild>
-          <Link href={`/leads/${lead.id}`}>
-            Open
-            <ArrowRight className="h-3 w-3" />
-          </Link>
-        </Button>
-      ),
-    },
-  ];
-
-  if (error) {
-    return (
-      <div className="space-y-3">
-        <p className="text-sm text-destructive">{(error as Error).message}</p>
-        <Button variant="outline" size="sm" asChild>
-          <Link href="/companies">Back to companies</Link>
-        </Button>
-      </div>
-    );
-  }
+  const { open, won } = useMemo(() => {
+    const totals: CurrencyTotals = {};
+    let wonCount = 0;
+    for (const lead of leads) {
+      const stage = relationStage(leadStage(lead));
+      if (stage === "Won") wonCount += 1;
+      // A lead with no pursuit yet has no stage at all, so it counts as open.
+      else if (stage !== "Lost") addTo(totals, leadValue(lead), leadCurrency(lead));
+    }
+    return { open: totals, won: wonCount };
+  }, [leads]);
 
   return (
-    <div className="space-y-6">
-      <div className={cn(cardShell, "p-5")}>
-        {isLoading || !company ? (
-          <div className="space-y-3">
-            <Skeleton className="h-7 w-56" />
-            <Skeleton className="h-4 w-72" />
+    <div className="space-y-4 pb-8">
+      <BackLink href="/companies">All companies</BackLink>
+
+      {error && !company ? (
+        <Card>
+          <ErrorState error={error} what="this company" onRetry={() => void refetch()} />
+        </Card>
+      ) : (
+        <>
+          {company ? (
+            <RecordHero
+              kind="Company"
+              title={company.name}
+              avatar={{ name: company.name, src: company.logo_url }}
+              badges={company.segment ? <Badge variant="secondary">{labelOf(company.segment)}</Badge> : null}
+              meta={
+                <>
+                  {company.industry ? <Meta icon={Building2}>{company.industry}</Meta> : null}
+                  {company.location ? <Meta icon={MapPin}>{company.location}</Meta> : null}
+                  {company.size ? <Meta icon={Users}>{company.size} people</Meta> : null}
+                </>
+              }
+              actions={
+                <>
+                  <CompanyDrawer company={company} />
+                  {company.website ? (
+                    <Button variant="outline" size="sm" asChild>
+                      <a href={externalHref(company.website)} target="_blank" rel="noopener noreferrer">
+                        <Globe className="h-3.5 w-3.5" /> Website
+                      </a>
+                    </Button>
+                  ) : null}
+                  {company.linkedin_url ? (
+                    <Button variant="outline" size="sm" asChild>
+                      <a href={externalHref(company.linkedin_url)} target="_blank" rel="noopener noreferrer">
+                        <Linkedin className="h-3.5 w-3.5" /> LinkedIn
+                      </a>
+                    </Button>
+                  ) : null}
+                </>
+              }
+            />
+          ) : (
+            <RecordHeroSkeleton actions />
+          )}
+
+          {/* Renders nothing unless web research is configured (EXA_API_KEY). */}
+          <CompanyResearchPanel companyId={id} />
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <KpiCard label="Contacts" icon={Users} loading={contacts.isLoading} value={<CountUp value={contacts.data?.length ?? 0} format={whole} />} />
+            <KpiCard label="Leads" icon={Briefcase} loading={leadsQuery.isLoading} value={<CountUp value={leads.length} format={whole} />} />
+            <KpiCard
+              label="Open value"
+              icon={Wallet}
+              loading={leadsQuery.isLoading}
+              value={Object.keys(open).length ? formatTotals(open) : "—"}
+              hint="Without won and lost"
+            />
+            <KpiCard label="Won" icon={Trophy} loading={leadsQuery.isLoading} value={<CountUp value={won} format={whole} />} />
           </div>
-        ) : (
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <Avatar name={company.name} square className="h-12 w-12 text-sm" />
-              <div>
-                <h2 className="text-xl font-semibold tracking-tight text-[#0A1128] dark:text-foreground">
-                  {company.name}
-                </h2>
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                  {company.industry ? (
-                    <span className="inline-flex items-center gap-1">
-                      <Building2 className="h-3.5 w-3.5" />
-                      {company.industry}
-                    </span>
-                  ) : null}
-                  {company.location ? (
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="h-3.5 w-3.5" />
-                      {company.location}
-                    </span>
-                  ) : null}
-                  {company.size ? (
-                    <span className="inline-flex items-center gap-1">
-                      <Users className="h-3.5 w-3.5" />
-                      {company.size}
-                    </span>
-                  ) : null}
-                  {company.segment ? (
-                    <Badge variant="secondary" className="text-[10px]">
-                      {humanizeEnum(company.segment)}
-                    </Badge>
-                  ) : null}
-                </div>
-              </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {company.website ? (
-                <a
-                  href={externalHref(company.website)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border/70 bg-background px-3 text-xs font-medium hover:bg-muted/50"
-                >
-                  <Globe className="h-3.5 w-3.5 text-muted-foreground" />
-                  Website
-                </a>
-              ) : null}
-              {company.linkedin_url ? (
-                <a
-                  href={externalHref(company.linkedin_url)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border/70 bg-background px-3 text-xs font-medium hover:bg-muted/50"
-                >
-                  <Linkedin className="h-3.5 w-3.5 text-muted-foreground" />
-                  LinkedIn
-                </a>
-              ) : null}
-              <CompanyDrawer company={company} />
-            </div>
-          </div>
-        )}
-      </div>
+          <PageSection title="People" description="Everyone on record at this company.">
+            <DataTable
+              rows={contacts.data ?? []}
+              columns={CONTACT_COLUMNS}
+              isLoading={contacts.isLoading}
+              error={contacts.data ? null : contacts.error}
+              onRetry={() => void contacts.refetch()}
+              emptyMessage={<EmptyState icon={Users} title="Nobody here yet" className="py-6" />}
+              minWidth="min-w-[720px]"
+              skeletonRows={3}
+            />
+          </PageSection>
 
-      {/* Renders nothing unless web research is configured (EXA_API_KEY). */}
-      <CompanyResearchPanel companyId={id} />
-
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Contacts" value={contactsLoading ? "—" : String(contacts.length)} />
-        <KpiCard label="Leads" value={leadsLoading ? "—" : String(leads.length)} />
-        <KpiCard
-          label="Open value"
-          value={leadsLoading ? "—" : formatMoney(openValue, currency)}
-          hint="Excludes won and lost"
-        />
-        <KpiCard label="Won" value={leadsLoading ? "—" : String(wonCount)} />
-      </div>
-
-      <PageSection
-        title="People"
-        description="Everyone on record at this company."
-        action={
-          <Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-            <Link href="/contacts">All contacts</Link>
-          </Button>
-        }
-      >
-        <DataTable
-          rows={contacts}
-          columns={contactColumns}
-          isLoading={contactsLoading}
-          emptyMessage="No contacts recorded at this company yet."
-          minWidth="min-w-[720px]"
-          skeletonRows={3}
-        />
-      </PageSection>
-
-      <PageSection title="Deals" description="Every lead opened against this company.">
-        <DataTable
-          rows={leads}
-          columns={leadColumns}
-          isLoading={leadsLoading}
-          emptyMessage="No leads against this company yet."
-          minWidth="min-w-[820px]"
-          skeletonRows={3}
-        />
-      </PageSection>
+          <PageSection title="Deals" description="Every lead opened against this company.">
+            <DataTable
+              rows={leads}
+              columns={LEAD_COLUMNS}
+              isLoading={leadsQuery.isLoading}
+              error={leadsQuery.data ? null : leadsQuery.error}
+              onRetry={() => void leadsQuery.refetch()}
+              emptyMessage={<EmptyState icon={Layers} title="No leads yet" className="py-6" />}
+              minWidth="min-w-[720px]"
+              skeletonRows={3}
+            />
+          </PageSection>
+        </>
+      )}
     </div>
   );
 }

@@ -17,6 +17,23 @@ export function compactPayload<T extends Record<string, unknown>>(form: T): Part
   return out as Partial<T>;
 }
 
+/**
+ * What a form changed, for a PATCH. A field that was emptied is sent as `null`.
+ *
+ * Edits used to go through `compactPayload`, which drops empty fields. Removing somebody's
+ * phone number and pressing Save said "Contact updated", and the number was still there.
+ */
+export function changedFields<T extends Record<string, unknown>>(before: T, after: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const clean = (value: unknown) => (typeof value === "string" ? value.trim() : (value ?? ""));
+  for (const key of Object.keys(after)) {
+    const value = clean(after[key]);
+    if (value === clean(before[key])) continue;
+    out[key] = value === "" ? null : value;
+  }
+  return out;
+}
+
 /** Turn a comma-separated tag input into the array the API expects. */
 export function parseTags(input: string): string[] {
   return Array.from(

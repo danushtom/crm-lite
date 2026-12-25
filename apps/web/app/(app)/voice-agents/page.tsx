@@ -10,10 +10,10 @@ import {
   Input,
   Skeleton,
   cn,
-  primaryButton,
-  toolbarButton,
+  
+  enter,
 } from "@dracara/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Phone, ShieldAlert, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -24,6 +24,7 @@ import { useApiMutation } from "@/lib/use-api-mutation";
 import { DataTable, type Column } from "@/components/shared/data-table";
 import { ListToolbar } from "@/components/shared/list-toolbar";
 import { PageSection } from "@/components/shared/page-section";
+import { ErrorState } from "@/components/shared/states";
 import { TablePagination } from "@/components/shared/table-pagination";
 import { SelectField } from "@/components/shared/entity-drawer";
 import { AgentRoster } from "@/components/voice-agents/agent-roster";
@@ -32,7 +33,7 @@ import type { CallSummary, PhoneNumber, VoiceAgent } from "@dracara/types";
 
 function ComplianceGate({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
-  const { data: status, isLoading } = useQuery({
+  const { data: status, isLoading, error, refetch } = useQuery({
     queryKey: ["voice-agents", "compliance-status"],
     queryFn: () => apiFetch<{ acknowledged: boolean }>("/voice-agents/compliance-status"),
   });
@@ -52,7 +53,16 @@ function ComplianceGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!status?.acknowledged) {
+  // Not knowing is not the same as not agreed: this asked again for a consent already given.
+  if (!status) {
+    return (
+      <Card>
+        <ErrorState error={error} what="your AI agents" onRetry={() => void refetch()} />
+      </Card>
+    );
+  }
+
+  if (!status.acknowledged) {
     return (
       <Card className="border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/20">
         <CardContent className="space-y-3 pt-6">
@@ -68,8 +78,8 @@ function ComplianceGate({ children }: { children: React.ReactNode }) {
               </p>
             </div>
           </div>
-          <Button className={primaryButton} disabled={ack.isPending} onClick={() => ack.mutate()}>
-            {ack.isPending ? "Saving…" : "I acknowledge — enable AI calling"}
+          <Button variant="navy" size="sm" pending={ack.isPending} onClick={() => ack.mutate()}>
+            I acknowledge — enable AI calling
           </Button>
         </CardContent>
       </Card>
@@ -122,22 +132,25 @@ function PhoneNumbersCard() {
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (number.trim()) register.mutate();
+          }}
+        >
           <Input
             placeholder="+14155550100"
+            aria-label="Phone number"
+            inputMode="tel"
             value={number}
             onChange={(e) => setNumber(e.target.value)}
-            className="h-8 max-w-[200px] rounded-md border-border/70 text-xs"
+            className="h-8 text-sm"
           />
-          <Button
-            variant="outline"
-            className={cn(toolbarButton, "font-semibold")}
-            disabled={!number.trim() || register.isPending}
-            onClick={() => register.mutate()}
-          >
-            {register.isPending ? "Registering…" : "Register"}
+          <Button type="submit" variant="outline" size="sm" pending={register.isPending} disabled={!number.trim()}>
+            Register
           </Button>
-        </div>
+        </form>
 
         {isLoading ? (
           <Skeleton className="h-8 w-full" />
@@ -148,7 +161,7 @@ function PhoneNumbersCard() {
             {numbers!.map((n) => (
               <li
                 key={n.id}
-                className="flex items-center gap-2 rounded-md border border-border/60 px-2.5 py-1.5 text-sm"
+                className={cn("flex items-center gap-2 rounded-xl border border-border/70 px-3 py-2 text-sm", enter)}
               >
                 <Phone className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <span className="flex-1 font-medium tabular-nums">{n.e164_number}</span>
@@ -209,10 +222,11 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
   if (agentFilter) query.set("voice_agent_id", agentFilter);
   if (statusFilter) query.set("status", statusFilter);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ["voice-agents", "calls", page, pageSize, agentFilter, statusFilter],
     queryFn: () => apiPage<CallSummary>(`/voice-agents/calls?${query.toString()}`),
-    retry: false,
+    // The page before stays until the next one is here.
+    placeholderData: keepPreviousData,
   });
 
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? "—";
@@ -252,7 +266,7 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
       skeletonWidth: "w-20",
       cell: (c) => (
         <Badge
-          className={cn("h-5 rounded-md px-2 text-[10px] font-semibold", CALL_STATUS_TONE[c.status])}
+          className={cn("h-5 px-2 text-[10px] font-semibold", CALL_STATUS_TONE[c.status])}
         >
           {CALL_STATUS_LABEL[c.status] ?? c.status}
         </Badge>
@@ -326,7 +340,9 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
             </>
           }
         />
+        <div className={cn("transition-opacity duration-200", isPlaceholderData && "opacity-50")}>
         <DataTable
+          onRetry={() => void refetch()}
           rows={data?.items ?? []}
           columns={columns}
           isLoading={isLoading}
@@ -338,6 +354,7 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
           }
           minWidth="min-w-[880px]"
         />
+        </div>
         <TablePagination
           page={page}
           pageCount={Math.max(1, Math.ceil(total / pageSize))}
@@ -373,7 +390,7 @@ export default function VoiceAgentsPage() {
         <div className="space-y-6">
           <AgentRoster />
 
-          <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
             <PhoneNumbersCard />
             <CallLog agents={agents ?? []} />
           </div>

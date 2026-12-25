@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, cn, toolbarButton } from "@dracara/ui";
+import { Button, Skeleton, cn } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
@@ -79,7 +79,8 @@ export function AgentDocuments({ voiceAgentId }: { voiceAgentId: string }) {
       <Button
         type="button"
         variant="outline"
-        className={cn(toolbarButton, "w-full justify-center")}
+        size="sm"
+        className="w-full"
         disabled={upload.isPending}
         onClick={() => fileInput.current?.click()}
       >
@@ -88,7 +89,10 @@ export function AgentDocuments({ voiceAgentId }: { voiceAgentId: string }) {
       </Button>
 
       {isLoading ? (
-        <p className="text-xs text-muted-foreground">Loading documents…</p>
+        <div className="space-y-1.5" aria-busy aria-label="Loading">
+          <Skeleton className="h-9 w-full rounded-xl" />
+          <Skeleton className="h-9 w-full rounded-xl" />
+        </div>
       ) : (documents ?? []).length === 0 ? (
         <p className="text-xs text-muted-foreground">
           No documents yet. Upload a pricing sheet, FAQ or script for the agent to draw on.
@@ -98,7 +102,7 @@ export function AgentDocuments({ voiceAgentId }: { voiceAgentId: string }) {
           {documents!.map((doc) => (
             <li
               key={doc.id}
-              className="flex items-center gap-2 rounded-md border border-border/60 px-2.5 py-1.5"
+              className="flex items-center gap-2 rounded-xl border border-border/70 px-3 py-2"
             >
               <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               <a

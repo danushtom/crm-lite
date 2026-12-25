@@ -1,111 +1,150 @@
 "use client";
 
 import type { TaskRow } from "@dracara/types";
-import { Button, Card, CardContent, CardHeader, CardTitle, Input, cn } from "@dracara/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { format, parseISO } from "date-fns";
-import { Check } from "lucide-react";
+import { Button, Input, Skeleton, cn, enter, stagger } from "@dracara/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { format, isPast, parseISO } from "date-fns";
+import { Check, ListChecks, Plus } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
-import { apiFetch, apiList } from "@/lib/api";
+import { Section } from "@/components/shared/record";
+import { EmptyState, ErrorState } from "@/components/shared/states";
+import { apiFetch } from "@/lib/api";
+import { changeNow, settleQuietly } from "@/lib/optimistic";
+import { useLeadTasks } from "@/lib/records";
+import { useApiMutation } from "@/lib/use-api-mutation";
+
+const CHANGE = ["lead-task"];
 
 export function LeadTasks({ leadId }: { leadId: string }) {
   const qc = useQueryClient();
-  const { data: tasks = [], isLoading } = useQuery({
-    queryKey: ["tasks", leadId],
-    queryFn: () => apiList<TaskRow>(`/leads/${leadId}/tasks`),
-  });
-
+  const { data, isLoading, error, refetch } = useLeadTasks(leadId);
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
+  const key = ["tasks", leadId];
+  const refresh = () => settleQuietly(qc, CHANGE, [key, ["dashboard-followups"], ["dashboard"]]);
 
-  const invalidate = () => {
-    qc.invalidateQueries({ queryKey: ["tasks", leadId] });
-    qc.invalidateQueries({ queryKey: ["dashboard-followups"] });
-  };
-
-  const create = useMutation({
-    mutationFn: () =>
-      apiFetch(`/leads/${leadId}/tasks`, {
-        method: "POST",
-        // <input type="date"> gives a local calendar date; the API stores an instant, so
-        // anchor it at 09:00 local rather than implying midnight UTC.
-        body: JSON.stringify({ title, due_at: new Date(`${due}T09:00`).toISOString() }),
-      }),
-    onSuccess: () => {
-      invalidate();
+  const create = useApiMutation({
+    errorTitle: "Could not add the task",
+    mutationKey: CHANGE,
+    mutationFn: (task: { title: string; due_at: string }) =>
+      apiFetch(`/leads/${leadId}/tasks`, { method: "POST", body: JSON.stringify(task) }),
+    onMutate: async (task) => {
+      const typed = { title, due };
       setTitle("");
       setDue("");
+      const undo = await changeNow<TaskRow[]>(qc, key, (rows) => [
+        ...rows,
+        { ...task, id: `new-${Date.now()}`, lead_id: leadId, status: "pending", version: 0 } as TaskRow,
+      ]);
+      return () => {
+        undo();
+        setTitle(typed.title);
+        setDue(typed.due);
+      };
     },
-    onError: (e: Error) => toast.error(e.message || "Could not create task"),
+    onSettled: refresh,
   });
 
-  const complete = useMutation({
-    mutationFn: (taskId: string) =>
-      apiFetch(`/tasks/${taskId}`, {
+  const mark = useApiMutation({
+    errorTitle: "Could not change the task",
+    mutationKey: CHANGE,
+    mutationFn: ({ task, done }: { task: TaskRow; done: boolean }) =>
+      apiFetch(`/tasks/${task.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status: "completed" }),
+        body: JSON.stringify({ status: done ? "completed" : "pending" }),
       }),
-    onSuccess: () => {
-      toast.success("Task completed");
-      invalidate();
-    },
-    onError: (e: Error) => toast.error(e.message || "Could not complete task"),
+    onMutate: ({ task, done }) =>
+      changeNow<TaskRow[]>(qc, key, (rows) =>
+        rows.map((row) => (row.id === task.id ? { ...row, status: done ? "completed" : "pending" } : row))
+      ),
+    onSettled: refresh,
   });
+
+  // Open ones first, and those by the day they are due.
+  const tasks = [...(data ?? [])].sort(
+    (a, b) =>
+      Number(a.status === "completed") - Number(b.status === "completed") || a.due_at.localeCompare(b.due_at)
+  );
 
   return (
-    <Card className="rounded-xl border border-border/70 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
-      <CardHeader className="border-b border-border/50 pb-3">
-        <CardTitle className="text-base font-semibold">Follow-up tasks</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex flex-wrap gap-2">
-          <Input
-            placeholder="Task title"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="max-w-xs"
-          />
-          <Input type="date" value={due} onChange={(e) => setDue(e.target.value)} className="w-40" />
-          <Button size="sm" disabled={!title || !due || create.isPending} onClick={() => create.mutate()}>
-            Add task
-          </Button>
-        </div>
+    <Section icon={ListChecks} title="Follow-up tasks">
+      <form
+        className="flex gap-1.5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!title.trim() || !due) return;
+          // <input type="date"> gives a local calendar date; the API stores an instant, so
+          // anchor it at 09:00 local rather than implying midnight UTC.
+          create.mutate({ title: title.trim(), due_at: new Date(`${due}T09:00`).toISOString() });
+        }}
+      >
+        <Input
+          placeholder="Add a task"
+          aria-label="New task"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          className="h-8 min-w-0 flex-1 text-sm"
+        />
+        <Input
+          type="date"
+          aria-label="Due on"
+          value={due}
+          onChange={(event) => setDue(event.target.value)}
+          className="h-8 w-[8.25rem] shrink-0 px-2 text-xs"
+        />
+        <Button type="submit" size="icon" className="h-8 w-8 shrink-0" aria-label="Add task" disabled={!title.trim() || !due}>
+          <Plus className="h-4 w-4" />
+        </Button>
+      </form>
+
+      <div className="mt-3">
         {isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading tasks…</p>
+          <div className="space-y-3 pt-1" aria-busy aria-label="Loading">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex items-center gap-2.5">
+                <Skeleton className="h-5 w-5 rounded-full" />
+                <Skeleton className="h-4 flex-1" />
+              </div>
+            ))}
+          </div>
+        ) : error && !data ? (
+          <ErrorState error={error} what="the tasks" onRetry={() => void refetch()} className="py-4" />
         ) : tasks.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No tasks yet.</p>
+          <EmptyState title="No tasks yet" className="py-4" />
         ) : (
-          <ul className="space-y-2 text-sm">
-            {tasks.map((t) => {
-              const done = t.status === "completed";
+          <ul className="-mx-2">
+            {tasks.map((task, index) => {
+              const done = task.status === "completed";
+              const saving = task.id.startsWith("new-");
+              const late = !done && isPast(parseISO(task.due_at));
               return (
-                <li
-                  key={t.id}
-                  className="flex items-center justify-between gap-2 rounded-md border border-border/60 px-3 py-2"
-                >
-                  <span className={cn(done && "text-muted-foreground line-through")}>{t.title}</span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <span className="text-muted-foreground">{t.due_at ? format(parseISO(t.due_at), "MMM d, HH:mm") : ""}</span>
-                    {!done ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 gap-1 px-2 text-xs"
-                        disabled={complete.isPending}
-                        onClick={() => complete.mutate(t.id)}
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        Done
-                      </Button>
-                    ) : null}
+                <li key={task.id} className={cn("flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/50", enter)} style={stagger(index)}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={done}
+                    aria-label={task.title}
+                    disabled={saving}
+                    onClick={() => mark.mutate({ task, done: !done })}
+                    className={cn(
+                      "grid h-5 w-5 shrink-0 place-items-center rounded-full border transition-[background-color,border-color,transform] duration-200 active:scale-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                      done ? "border-emerald-500 bg-emerald-500 text-white" : "border-muted-foreground/40 hover:border-emerald-500"
+                    )}
+                  >
+                    <Check className={cn("h-3 w-3 transition-transform duration-200", done ? "scale-100" : "scale-0")} strokeWidth={3} />
+                  </button>
+                  <span className={cn("min-w-0 flex-1 truncate text-sm transition-colors duration-200", done && "text-muted-foreground line-through")}>
+                    {task.title}
+                  </span>
+                  <span className={cn("shrink-0 text-xs tabular-nums", late ? "font-medium text-destructive" : "text-muted-foreground")}>
+                    {format(parseISO(task.due_at), "MMM d, HH:mm")}
                   </span>
                 </li>
               );
             })}
           </ul>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </Section>
   );
 }

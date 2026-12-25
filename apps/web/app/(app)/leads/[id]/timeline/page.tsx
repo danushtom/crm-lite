@@ -1,80 +1,102 @@
 "use client";
 
-import { Button, Card, CardContent } from "@dracara/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApiMutation } from "@/lib/use-api-mutation";
+import type { ActivityRow, ActivityType } from "@dracara/types";
+import { Button, Card, CardContent, Input } from "@dracara/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { CalendarDays, History, Mail, NotebookPen, Phone } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { apiFetch, apiList } from "@/lib/api";
+import { ActivityFeed } from "@/components/activities/activity-feed";
+import { PageSection } from "@/components/shared/page-section";
+import { Segmented } from "@/components/shared/segmented";
+import { EmptyState } from "@/components/shared/states";
+import { apiFetch } from "@/lib/api";
+import { changeNow } from "@/lib/optimistic";
+import { useActivities } from "@/lib/records";
+import { useApiMutation } from "@/lib/use-api-mutation";
+
+type Kind = Extract<ActivityType, "note" | "call" | "email" | "meeting">;
+
+const KINDS = [
+  { value: "note" as Kind, label: "Note", icon: NotebookPen },
+  { value: "call" as Kind, label: "Call", icon: Phone },
+  { value: "email" as Kind, label: "Email", icon: Mail },
+  { value: "meeting" as Kind, label: "Meeting", icon: CalendarDays },
+];
 
 export default function TimelinePage() {
   const { id } = useParams<{ id: string }>();
   const qc = useQueryClient();
-
-  const { data: rows = [], isLoading } = useQuery({
-    queryKey: ["activities", id],
-    queryFn: () => apiList<Record<string, unknown>>(`/leads/${id}/activities`),
-  });
-
+  const { data, isLoading, error, refetch } = useActivities(id);
   const [description, setDescription] = useState("");
-  const [type, setType] = useState("note");
+  const [type, setType] = useState<Kind>("note");
 
   const create = useApiMutation({
-    errorTitle: "Could not log activity",    mutationFn: () =>
-      apiFetch(`/leads/${id}/activities`, {
-        method: "POST",
-        body: JSON.stringify({ type, description }),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["activities", id] });
+    errorTitle: "Could not log this",
+    mutationFn: (entry: { type: Kind; description: string }) =>
+      apiFetch<ActivityRow>(`/leads/${id}/activities`, { method: "POST", body: JSON.stringify(entry) }),
+    onMutate: async (entry) => {
       setDescription("");
+      const undo = await changeNow<ActivityRow[]>(qc, ["activities", id], (rows) => [
+        {
+          id: `new-${Date.now()}`,
+          lead_id: id,
+          outcome: null,
+          performed_by: "",
+          performed_at: new Date().toISOString(),
+          metadata: null,
+          ...entry,
+        },
+        ...rows,
+      ]);
+      // What was typed must not be lost when it could not be saved.
+      return () => {
+        undo();
+        setDescription((typed) => typed || entry.description);
+      };
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["activities", id] });
+      void qc.invalidateQueries({ queryKey: ["lead", id] });
     },
   });
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold tracking-tight">Interactions</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Full history of touchpoints and system events for this lead.</p>
-      </div>
-
+    <PageSection title="Timeline" description="Everything that happened with this lead, newest first.">
       <Card>
-        <CardContent className="space-y-3 p-4">
-          <div className="flex flex-wrap gap-2">
-            <select className="rounded-md border border-input px-2 py-1 text-sm" value={type} onChange={(e) => setType(e.target.value)}>
-              <option value="note">Note</option>
-              <option value="call">Call</option>
-              <option value="email">Email</option>
-              <option value="meeting">Meeting</option>
-            </select>
-            <input
-              className="min-w-[240px] flex-1 rounded-md border border-input px-3 py-1 text-sm"
+        <CardContent className="p-4">
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (description.trim()) create.mutate({ type, description: description.trim() });
+            }}
+          >
+            <Segmented label="Kind" value={type} segments={KINDS} onChange={setType} />
+            <Input
+              className="h-9 min-w-52 flex-1"
               placeholder="What happened?"
+              aria-label="What happened?"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(event) => setDescription(event.target.value)}
             />
-            <Button size="sm" disabled={!description} onClick={() => create.mutate()}>
+            <Button type="submit" variant="navy" size="sm" disabled={!description.trim()}>
               Log
             </Button>
-          </div>
+          </form>
         </CardContent>
       </Card>
-
-      {isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
-      ) : (
-        <ul className="space-y-3">
-          {rows.map((a) => (
-            <li key={String(a.id)} className="rounded-lg border border-border/80 bg-card p-4 text-sm">
-              <div className="flex flex-wrap justify-between gap-2">
-                <span className="font-medium capitalize">{String(a.type)}</span>
-                <span className="text-xs text-muted-foreground">{String(a.performed_at ?? "")}</span>
-              </div>
-              <p className="mt-2 whitespace-pre-wrap">{String(a.description ?? "")}</p>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+      <Card>
+        <CardContent className="p-5">
+          <ActivityFeed
+            activities={data ?? []}
+            loading={isLoading}
+            error={data ? null : error}
+            onRetry={() => void refetch()}
+            empty={<EmptyState icon={History} title="Nothing logged yet" />}
+          />
+        </CardContent>
+      </Card>
+    </PageSection>
   );
 }

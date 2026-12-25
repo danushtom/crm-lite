@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { timezoneLabel, timezoneOptions } from "@/lib/timezones";
+import { sameTimezone, timezoneLabel, timezoneOptions } from "@/lib/timezones";
 
 describe("timezoneOptions", () => {
   it("offers the full IANA list, sorted, including UTC", () => {
@@ -13,6 +13,12 @@ describe("timezoneOptions", () => {
   it("always includes the currently saved zone so a save cannot silently change it", () => {
     expect(timezoneOptions("Etc/GMT+5")).toContain("Etc/GMT+5");
   });
+});
+
+it("knows an old name of the same zone", () => {
+  expect(sameTimezone("Asia/Calcutta", "Asia/Kolkata")).toBe(true);
+  expect(sameTimezone("Asia/Kolkata", "Europe/Berlin")).toBe(false);
+  expect(sameTimezone("Mars/Olympus", "Europe/Berlin")).toBe(false);
 });
 
 it("labels zones readably", () => {

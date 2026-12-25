@@ -64,8 +64,12 @@ export default function ForgotPasswordPage() {
               required
             />
           </Field>
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          <Button type="submit" className={authButtonClass} disabled={loading}>
+          {error ? (
+            <p role="alert" className="text-sm text-destructive animate-in fade-in slide-in-from-top-1 duration-200">
+              {error}
+            </p>
+          ) : null}
+          <Button type="submit" className={authButtonClass} pending={loading}>
             {loading ? "Sending…" : "Send reset link"}
           </Button>
         </form>

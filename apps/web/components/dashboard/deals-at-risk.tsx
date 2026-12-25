@@ -10,9 +10,10 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle, cn } from "@dracara/ui";
+import { Card, CardContent, CardHeader, CardTitle, cn, enter, stagger } from "@dracara/ui";
 import { AlertTriangle, ArrowRight } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { count } from "@/lib/format";
 
 type DealHealthSnapshot = {
   opportunity_id: string;
@@ -48,24 +49,25 @@ export function DealsAtRisk() {
   if (!status?.configured || atRisk.length === 0) return null;
 
   return (
-    <Card className="border border-border/70">
+    <Card className={enter}>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
         <CardTitle className="flex items-center gap-2 text-sm font-semibold">
           <AlertTriangle className="h-4 w-4 text-amber-500" />
-          {atRisk.length} deal{atRisk.length === 1 ? "" : "s"} at risk
+          {count(atRisk.length, "deal")} at risk
         </CardTitle>
         <span className="text-[11px] text-muted-foreground">Reviewed nightly</span>
       </CardHeader>
-      <CardContent className="space-y-2 pt-0">
-        {atRisk.slice(0, 5).map((snapshot) => (
+      <CardContent className="grid grid-cols-1 gap-2 pt-0 lg:grid-cols-2">
+        {atRisk.slice(0, 6).map((snapshot, index) => (
           <Link
             key={snapshot.opportunity_id}
             href={`/opportunities/${snapshot.opportunity_id}`}
-            className="group flex items-start gap-3 rounded-lg border border-border/60 px-3 py-2.5 transition-colors hover:bg-muted/50"
+            className={cn("group flex items-start gap-3 rounded-xl border border-border/70 px-3 py-2.5 transition-[border-color,box-shadow] duration-200 hover:border-primary/30 hover:shadow-md", enter)}
+            style={stagger(index)}
           >
             <span
               className={cn(
-                "mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium uppercase",
+                "mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium capitalize",
                 RISK_STYLES[snapshot.risk_level],
               )}
             >
@@ -85,11 +87,7 @@ export function DealsAtRisk() {
             <ArrowRight className="mt-1 h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
           </Link>
         ))}
-        {atRisk.length > 5 && (
-          <p className="pt-1 text-[11px] text-muted-foreground">
-            and {atRisk.length - 5} more
-          </p>
-        )}
+        {atRisk.length > 6 && <p className="pt-1 text-xs text-muted-foreground">and {atRisk.length - 6} more</p>}
       </CardContent>
     </Card>
   );

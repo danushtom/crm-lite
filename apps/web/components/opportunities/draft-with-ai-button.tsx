@@ -13,8 +13,8 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Badge } from "@dracara/ui";
-import { Sparkles, X, Copy, Check } from "lucide-react";
+import { Badge, Button, Sheet, SheetContent, SheetDescription, SheetTitle } from "@dracara/ui";
+import { Check, Copy, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { ApiError, apiFetch } from "@/lib/api";
 
@@ -72,24 +72,20 @@ export function DraftWithAiButton({ opportunityId }: { opportunityId: string }) 
     <>
       <Button
         variant="outline"
+        size="sm"
         onClick={() => mutation.mutate()}
-        disabled={mutation.isPending}
-        className="gap-2"
+        pending={mutation.isPending}
       >
-        <Sparkles className="h-4 w-4" />
+        {mutation.isPending ? null : <Sparkles className="h-3.5 w-3.5 text-[#0B7FB3]" />}
         {mutation.isPending ? "Drafting…" : "Draft with AI"}
       </Button>
 
-      {draft && (
-        <>
-          <div
-            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
-            onClick={() => setDraft(null)}
-          />
-          <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col border-l border-border bg-card shadow-2xl">
-            <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
+      <Sheet open={draft !== null} onOpenChange={(open) => !open && setDraft(null)}>
+        {draft ? (
+          <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-border py-4 pl-5 pr-14">
               <div>
-                <h2 className="text-sm font-semibold text-foreground">{draft.title}</h2>
+                <SheetTitle className="text-sm font-semibold">{draft.title}</SheetTitle>
                 <div className="mt-1 flex items-center gap-2">
                   <Badge variant="secondary" className="text-[11px]">
                     Version {draft.version} · draft
@@ -99,27 +95,18 @@ export function DraftWithAiButton({ opportunityId }: { opportunityId: string }) 
                   </span>
                 </div>
               </div>
-              <div className="flex items-center gap-1">
-                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => void copy()}>
-                  {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8"
-                  onClick={() => setDraft(null)}
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
+              <Button variant="outline" size="sm" onClick={() => void copy()}>
+                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? "Copied" : "Copy"}
+              </Button>
             </div>
 
             <div className="border-b border-border bg-muted/40 px-5 py-2.5">
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
+              <SheetDescription className="text-xs leading-relaxed">
                 A first draft, saved as a new version. Anything in{" "}
                 <code className="rounded bg-muted px-1">[CONFIRM: …]</code> is a gap the AI would
                 not guess at — fill those in before this goes anywhere near a client.
-              </p>
+              </SheetDescription>
             </div>
 
             <div className="flex-1 overflow-y-auto p-5">
@@ -127,9 +114,9 @@ export function DraftWithAiButton({ opportunityId }: { opportunityId: string }) 
                 {draft.markdown}
               </pre>
             </div>
-          </div>
-        </>
-      )}
+          </SheetContent>
+        ) : null}
+      </Sheet>
     </>
   );
 }

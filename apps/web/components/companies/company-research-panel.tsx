@@ -14,7 +14,7 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Badge, Button, cardShell, cn } from "@dracara/ui";
+import { Badge, Button, Skeleton, cardShell, cn, enter } from "@dracara/ui";
 import { AlertTriangle, ExternalLink, RefreshCw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -134,7 +134,7 @@ export function CompanyResearchPanel({ companyId }: { companyId: string }) {
   const chosen = research?.suggestions.filter((s) => selected[s.field]) ?? [];
 
   return (
-    <section className={cn(cardShell, "space-y-4 p-5")}>
+    <section className={cn(cardShell, "space-y-4 p-5", enter)}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -152,14 +152,18 @@ export function CompanyResearchPanel({ companyId }: { companyId: string }) {
           variant={research ? "ghost" : "default"}
           onClick={() => run.mutate(Boolean(research))}
           disabled={run.isPending}
-          className="gap-1.5"
         >
           {research ? <RefreshCw className={cn("h-3.5 w-3.5", run.isPending && "animate-spin")} /> : <Sparkles className="h-3.5 w-3.5" />}
           {run.isPending ? "Researching…" : research ? "Refresh" : "Research"}
         </Button>
       </div>
 
-      {isLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
+      {isLoading && (
+        <div className="space-y-2" aria-busy aria-label="Loading">
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-3/4" />
+        </div>
+      )}
 
       {profile?.suspicious_content && (
         <div className="flex gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
@@ -213,7 +217,8 @@ export function CompanyResearchPanel({ companyId }: { companyId: string }) {
           ))}
           <Button
             size="sm"
-            disabled={chosen.length === 0 || apply.isPending}
+            pending={apply.isPending}
+            disabled={chosen.length === 0}
             onClick={() => apply.mutate()}
           >
             {apply.isPending ? "Applying…" : `Apply ${chosen.length} update${chosen.length === 1 ? "" : "s"}`}

@@ -3,7 +3,7 @@
 import type { ScriptGoal, ScriptTone, VoiceScript } from "@dracara/types";
 import { Badge, Button, Input, cn } from "@dracara/ui";
 import { GripVertical, Plus, X } from "lucide-react";
-import { Field, TextareaField, labelClass } from "@/components/shared/entity-drawer";
+import { Field, TextareaField, labelClass, textareaClass } from "@/components/shared/entity-drawer";
 import { GOALS, TONES } from "@/lib/voice-agents";
 
 /**
@@ -141,7 +141,7 @@ export function ScriptBuilder({ script, onChange }: Props) {
   return (
     <div className="space-y-6">
       <Block title="What is this call for?" description="Sets the agent's objective and the way it steers the conversation.">
-        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Call goal">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Call goal">
           {GOALS.map((goal) => (
             <button
               key={goal.value}
@@ -330,7 +330,7 @@ export function ScriptBuilder({ script, onChange }: Props) {
                 aria-label={`Response to objection ${index + 1}`}
                 rows={2}
                 placeholder="...ask which part surprised them and offer to phase the work. Do not offer a discount."
-                className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className={textareaClass}
                 onChange={(e) =>
                   patch({
                     objections: script.objections.map((o, i) =>
@@ -354,7 +354,7 @@ export function ScriptBuilder({ script, onChange }: Props) {
       </Block>
 
       <Block title="Your own rules" description="Added on top of the safety rules every agent follows.">
-        <div className="grid gap-5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
           <Field label="Always" hint="Things it must do on every call.">
             <LineList
               label="Always rule"

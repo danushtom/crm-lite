@@ -1,14 +1,15 @@
 "use client";
 
-import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, cn, primaryButton, toolbarButton } from "@dracara/ui";
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useApiMutation } from "@/lib/use-api-mutation";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { apiFetch, apiList } from "@/lib/api";
 import { AgentDrawer, type AgentSummary } from "@/components/agents/agent-drawer";
 import { RoleDrawer } from "@/components/agents/role-drawer";
-import { SelectField } from "@/components/shared/entity-drawer";
+import { SelectField, TextField } from "@/components/shared/entity-drawer";
 import { Avatar } from "@/components/shared/avatar";
 import { DataTable, type Column } from "@/components/shared/data-table";
 import { ListToolbar, ToolbarSearch } from "@/components/shared/list-toolbar";
@@ -55,6 +56,7 @@ export default function AgentsPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["agents"] });
       qc.invalidateQueries({ queryKey: ["roles"] });
+      toast.success("Invitation sent", { description: email });
       setEmail("");
     },
     retry: false,
@@ -111,11 +113,11 @@ export default function AgentsPage() {
       skeletonWidth: "w-16",
       cell: (a) =>
         a.is_active ? (
-          <Badge className="h-5 rounded-md bg-emerald-100 px-2 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
+          <Badge className="h-5 bg-emerald-100 px-2 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
             Active
           </Badge>
         ) : (
-          <Badge variant="secondary" className="h-5 rounded-md px-2 text-[10px] font-semibold">
+          <Badge variant="secondary" className="h-5 px-2 text-[10px] font-semibold">
             Revoked
           </Badge>
         ),
@@ -150,7 +152,7 @@ export default function AgentsPage() {
       header: "Access",
       cell: (r) =>
         r.grants_full_access ? (
-          <Badge className="h-5 rounded-md px-2 text-[10px] font-semibold">Full access</Badge>
+          <Badge className="h-5 px-2 text-[10px] font-semibold">Full access</Badge>
         ) : (
           <span className="text-muted-foreground">Scoped</span>
         ),
@@ -198,16 +200,18 @@ export default function AgentsPage() {
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Invite teammate</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2">
-          <div className="flex flex-wrap items-end gap-2">
-            <Input
-              type="email"
-              placeholder="email@company.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="h-8 max-w-xs rounded-md border-border/70 text-xs"
-            />
-            <div className="w-48">
+        <CardContent>
+          <form
+            className="flex flex-wrap items-end gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (email && roleId) invite.mutate();
+            }}
+          >
+            <div className="w-full sm:w-72">
+              <TextField id="invite-email" label="Email" type="email" placeholder="email@company.com" value={email} onChange={setEmail} />
+            </div>
+            <div className="w-full sm:w-52">
               <SelectField
                 id="invite-role"
                 label="Role"
@@ -217,17 +221,10 @@ export default function AgentsPage() {
                 options={(roles ?? []).map((r) => ({ value: r.id, label: r.name }))}
               />
             </div>
-            <Button
-              className={primaryButton}
-              disabled={!email || !roleId || invite.isPending}
-              onClick={() => invite.mutate()}
-            >
+            <Button type="submit" variant="navy" pending={invite.isPending} disabled={!email || !roleId}>
               {invite.isPending ? "Sending…" : "Send invite"}
             </Button>
-          </div>
-          {invite.isError ? (
-            <p className="text-xs text-destructive">{(invite.error as Error).message}</p>
-          ) : null}
+          </form>
         </CardContent>
       </Card>
 
@@ -278,7 +275,7 @@ export default function AgentsPage() {
         action={
           <RoleDrawer
             trigger={
-              <Button variant="outline" className={cn(toolbarButton, "font-semibold")}>
+              <Button variant="outline" size="sm">
                 <Plus className="h-3.5 w-3.5" />
                 New role
               </Button>

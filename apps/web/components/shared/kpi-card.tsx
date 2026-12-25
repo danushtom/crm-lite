@@ -1,6 +1,6 @@
 "use client";
 
-import { Card, CardContent, cn, fieldLabel } from "@dracara/ui";
+import { Card, CardContent, Skeleton, cn, enter, fieldLabel } from "@dracara/ui";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -15,6 +15,7 @@ export function KpiCard({
   hint,
   delta,
   icon: Icon,
+  loading,
   className,
 }: {
   label: string;
@@ -27,19 +28,23 @@ export function KpiCard({
    */
   delta?: { label: string; positive: boolean } | null;
   icon?: LucideIcon;
+  /** While true a placeholder stands where the number goes, rather than a 0 nobody counted. */
+  loading?: boolean;
   className?: string;
 }) {
   return (
-    <Card className={cn("shadow-none", className)}>
+    <Card className={cn("shadow-none", enter, className)}>
       <CardContent className="p-4">
         <div className="flex items-center justify-between gap-2">
           <p className={fieldLabel}>{label}</p>
           {Icon ? <Icon className="h-4 w-4 text-muted-foreground" /> : null}
         </div>
-        <p className="mt-2 text-2xl font-semibold tabular-nums text-[#0A1128] dark:text-foreground">
-          {value}
-        </p>
-        {delta ? (
+        {loading ? (
+          <Skeleton className="mb-1 mt-3 h-6 w-24" />
+        ) : (
+          <div className="mt-2 text-2xl font-semibold tabular-nums text-[#0A1128] dark:text-foreground">{value}</div>
+        )}
+        {delta && !loading ? (
           <span
             className={cn(
               "mt-2 inline-flex rounded-full px-2 py-0.5 text-xs font-semibold",
@@ -51,7 +56,7 @@ export function KpiCard({
             {delta.label}
           </span>
         ) : null}
-        {hint ? <p className="mt-1 text-xs text-muted-foreground">{hint}</p> : null}
+        {hint && !loading ? <div className="mt-1.5 text-xs text-muted-foreground">{hint}</div> : null}
       </CardContent>
     </Card>
   );

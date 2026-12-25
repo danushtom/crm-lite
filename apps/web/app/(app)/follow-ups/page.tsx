@@ -5,26 +5,36 @@ import {
   Badge,
   Button,
   Card,
-  CardContent,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   Skeleton,
   cn,
+  enter,
+  stagger,
 } from "@dracara/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { addDays, format, parseISO } from "date-fns";
-import { Check, ChevronDown, Clock, Pencil } from "lucide-react";
+import { Check, CheckCheck, ChevronDown, Clock, Pencil } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 import { toast } from "sonner";
+import { Pop } from "@/components/shared/count";
+import { PageSection } from "@/components/shared/page-section";
+import { EmptyState, ErrorState } from "@/components/shared/states";
+import { TaskDrawer } from "@/components/tasks/task-drawer";
 import { apiFetch } from "@/lib/api";
 import { humanizeEnum } from "@/lib/forms";
+import { changeNow, settleQuietly } from "@/lib/optimistic";
+import { snoozeUntil } from "@/lib/snooze";
 import { useApiMutation } from "@/lib/use-api-mutation";
-import { PageSection } from "@/components/shared/page-section";
-import { TaskDrawer } from "@/components/tasks/task-drawer";
 
-type FollowUpQueues = { today: TaskRow[]; overdue: TaskRow[]; upcoming: TaskRow[] };
+type QueueName = "overdue" | "today" | "upcoming";
+type FollowUpQueues = Record<QueueName, TaskRow[]>;
+
+const QUEUE = ["dashboard-followups"];
+const CHANGE = ["follow-up"];
 
 /** Renders an instant in the viewer's local zone, which is what the API intends. */
 function safeDate(value: string | null | undefined): string {
@@ -43,108 +53,136 @@ const SNOOZE_OPTIONS = [
   { days: 7, label: "Next week" },
 ];
 
+const SECTIONS: { key: QueueName; title: string; description: string; tone?: string; empty: string }[] = [
+  {
+    key: "overdue",
+    title: "Overdue",
+    description: "Past their due date and still open. Work these first.",
+    tone: "bg-destructive/10 text-destructive",
+    empty: "Nothing is overdue",
+  },
+  { key: "today", title: "Today", description: "Due before the end of your day.", empty: "Nothing left for today" },
+  { key: "upcoming", title: "Upcoming", description: "Due within the next 14 days.", empty: "Nothing in the next 14 days" },
+];
+
+const without = (queues: FollowUpQueues, id: string): FollowUpQueues => ({
+  overdue: queues.overdue.filter((t) => t.id !== id),
+  today: queues.today.filter((t) => t.id !== id),
+  upcoming: queues.upcoming.filter((t) => t.id !== id),
+});
+
 export default function FollowUpsPage() {
   const qc = useQueryClient();
 
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["dashboard-followups"],
-    queryFn: () => apiFetch<FollowUpQueues>("/dashboard/follow-ups"),
+  const { data, error, refetch } = useQuery({
+    queryKey: QUEUE,
+    queryFn: async () => {
+      const queues = await apiFetch<FollowUpQueues>("/dashboard/follow-ups");
+      // "Today" also holds what was completed or cancelled today. This page is for what is left.
+      return { ...queues, today: queues.today.filter((t) => t.status === "pending" || t.status === "snoozed") };
+    },
   });
 
-  const invalidate = () => {
-    qc.invalidateQueries({ queryKey: ["dashboard-followups"] });
-    qc.invalidateQueries({ queryKey: ["dashboard"] });
-    qc.invalidateQueries({ queryKey: ["tasks"] });
-  };
+  const refresh = () => settleQuietly(qc, CHANGE, [QUEUE, ["dashboard"], ["tasks"]]);
 
-  const complete = useMutation({
-    mutationFn: (task: TaskRow) =>
-      apiFetch(`/tasks/${task.id}`, {
-        method: "PATCH",
-        // Send the version we rendered: two people working the same queue would otherwise
-        // silently overwrite each other's outcome.
-        headers: { "If-Match": `"${task.version}"` },
-        body: JSON.stringify({ status: "completed" }),
+  const patch = (task: Pick<TaskRow, "id" | "version">, body: object) =>
+    apiFetch<TaskRow>(`/tasks/${task.id}`, {
+      method: "PATCH",
+      // Send the version we rendered: two people working the same queue would otherwise
+      // silently overwrite each other's outcome.
+      headers: { "If-Match": `"${task.version}"` },
+      body: JSON.stringify(body),
+    });
+
+  const reopen = useApiMutation({
+    errorTitle: "Could not reopen the task",
+    mutationKey: CHANGE,
+    mutationFn: (task: TaskRow) => patch(task, { status: "pending" }),
+    onSettled: refresh,
+  });
+
+  const complete = useApiMutation({
+    errorTitle: "Could not complete the task",
+    mutationKey: CHANGE,
+    mutationFn: (task: TaskRow) => patch(task, { status: "completed" }),
+    onMutate: (task) => changeNow<FollowUpQueues>(qc, QUEUE, (queues) => without(queues, task.id)),
+    onSuccess: (saved, task) =>
+      void toast.success("Task completed", {
+        description: task.title,
+        action: { label: "Undo", onClick: () => reopen.mutate(saved) },
       }),
-    onSuccess: () => {
-      toast.success("Task completed");
-      invalidate();
-    },
-    onError: (e: Error) => toast.error(e.message || "Could not complete task"),
+    onSettled: refresh,
   });
 
-  const snooze = useMutation({
-    mutationFn: ({ task, days }: { task: TaskRow; days: number }) => {
-      // due_at is an absolute instant, so preserve the original time of day rather than
-      // collapsing the task to midnight.
-      const until = addDays(new Date(), days).toISOString();
-      return apiFetch(`/tasks/${task.id}`, {
-        method: "PATCH",
-        headers: { "If-Match": `"${task.version}"` },
-        body: JSON.stringify({ status: "snoozed", snoozed_to: until, due_at: until }),
-      });
-    },
-    onSuccess: () => {
-      toast.success("Task snoozed");
-      invalidate();
-    },
-    onError: (e: Error) => toast.error(e.message || "Could not snooze task"),
+  const snooze = useApiMutation({
+    errorTitle: "Could not snooze the task",
+    mutationKey: CHANGE,
+    mutationFn: ({ task, until }: { task: TaskRow; until: Date }) =>
+      patch(task, { status: "snoozed", snoozed_to: until.toISOString(), due_at: until.toISOString() }),
+    onMutate: ({ task, until }) =>
+      changeNow<FollowUpQueues>(qc, QUEUE, (queues) => {
+        const rest = without(queues, task.id);
+        const moved: TaskRow = { ...task, status: "snoozed", due_at: until.toISOString() };
+        return { ...rest, upcoming: [...rest.upcoming, moved].sort((a, b) => (a.due_at ?? "").localeCompare(b.due_at ?? "")) };
+      }),
+    onSuccess: (_saved, { until }) => void toast.success(`Snoozed until ${format(until, "EEEE, d MMMM, HH:mm")}`),
+    onSettled: refresh,
   });
-
-  const pending = complete.isPending || snooze.isPending;
-
-  const sections: { key: keyof FollowUpQueues; title: string; description: string; tone?: string }[] = [
-    {
-      key: "overdue",
-      title: "Overdue",
-      description: "Past their due date and still open. Work these first.",
-      tone: "text-destructive",
-    },
-    { key: "today", title: "Today", description: "Due before the end of your day." },
-    { key: "upcoming", title: "Upcoming", description: "Due within the next 14 days." },
-  ];
 
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        Your follow-up queues, scoped to the tasks you own and bucketed by your own timezone.
+        The tasks you own, sorted by when they are due in your own time zone.
       </p>
 
-      {error ? (
-        <p className="text-sm text-destructive">{(error as Error).message}</p>
-      ) : isLoading || !data ? (
-        <div className="space-y-6">
-          {sections.map((s) => (
-            <div key={s.key} className="space-y-3">
-              <Skeleton className="h-5 w-32" />
-              <div className="grid gap-3 md:grid-cols-2">
-                <Skeleton className="h-24 w-full" />
-                <Skeleton className="h-24 w-full" />
-              </div>
-            </div>
-          ))}
-        </div>
+      {error && !data ? (
+        <Card>
+          <ErrorState error={error} what="your follow-ups" onRetry={() => void refetch()} />
+        </Card>
       ) : (
-        sections.map(({ key, title, description, tone }) => (
+        SECTIONS.map(({ key, title, description, tone, empty }) => (
           <PageSection
             key={key}
             title={title}
             description={description}
             action={
-              <Badge
-                variant="secondary"
-                className={cn("h-5 rounded-md px-2 text-[10px] font-semibold tabular-nums", tone)}
-              >
-                {data[key].length}
-              </Badge>
+              data ? (
+                <Badge variant="secondary" className={cn("h-6 px-2.5 text-xs font-semibold", data[key].length ? tone : undefined)}>
+                  <Pop value={data[key].length} />
+                </Badge>
+              ) : null
             }
           >
-            <TaskList
-              tasks={data[key]}
-              disabled={pending}
-              onComplete={(task) => complete.mutate(task)}
-              onSnooze={(task, days) => snooze.mutate({ task, days })}
-            />
+            {!data ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3" aria-busy aria-label="Loading">
+                {[0, 1].map((i) => (
+                  <Card key={i} className="space-y-3 p-4">
+                    <Skeleton className="h-4 w-3/5" />
+                    <Skeleton className="h-3 w-4/5" />
+                    <div className="flex justify-between">
+                      <Skeleton className="h-3 w-28" />
+                      <Skeleton className="h-6 w-36 rounded-full" />
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            ) : data[key].length === 0 ? (
+              <Card>
+                <EmptyState icon={CheckCheck} title={empty} className="py-6" />
+              </Card>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
+                {data[key].map((task, index) => (
+                  <TaskCard
+                    key={task.id}
+                    task={task}
+                    index={index}
+                    onComplete={() => complete.mutate(task)}
+                    onSnooze={(days) => snooze.mutate({ task, until: snoozeUntil(task.due_at, days) })}
+                  />
+                ))}
+              </div>
+            )}
           </PageSection>
         ))
       )}
@@ -152,130 +190,104 @@ export default function FollowUpsPage() {
   );
 }
 
-function TaskList({
-  tasks,
-  disabled,
+/** Long enough to see where the card went, short enough not to wait for it. */
+const LEAVING = 180;
+
+function TaskCard({
+  task,
+  index,
   onComplete,
   onSnooze,
 }: {
-  tasks: TaskRow[];
-  disabled: boolean;
-  onComplete: (task: TaskRow) => void;
-  onSnooze: (task: TaskRow, days: number) => void;
+  task: TaskRow;
+  index: number;
+  onComplete: () => void;
+  onSnooze: (days: number) => void;
 }) {
-  if (!tasks.length) {
-    return (
-      <Card>
-        <CardContent className="py-6">
-          <p className="text-sm text-muted-foreground">Nothing in this queue.</p>
-        </CardContent>
-      </Card>
-    );
-  }
+  const [leaving, setLeaving] = useState<"done" | "later" | null>(null);
+
+  const leave = (how: "done" | "later", then: () => void) => {
+    if (leaving) return;
+    setLeaving(how);
+    setTimeout(() => {
+      then();
+      // Only matters when the card stays, as when it is snoozed within its own queue.
+      setLeaving(null);
+    }, LEAVING);
+  };
 
   return (
-    <div className="grid gap-3 md:grid-cols-2">
-      {tasks.map((t) => {
-        const done = t.status === "completed";
-        return (
-          <Card key={t.id} className="transition-colors hover:border-border">
-            <CardContent className="space-y-2.5 py-3">
-              <div className="flex items-start justify-between gap-2">
-                <p
-                  className={cn(
-                    "text-sm font-semibold leading-snug",
-                    done && "text-muted-foreground line-through"
-                  )}
-                >
-                  {t.title || "Task"}
-                </p>
-                <Badge variant="outline" className="shrink-0 text-[10px]">
-                  {humanizeEnum(t.status)}
-                </Badge>
-              </div>
+    <div className={enter} style={stagger(index)}>
+      <Card
+        className={cn(
+          "flex h-full flex-col gap-2.5 p-4 transition-[opacity,transform,border-color,box-shadow] duration-200 ease-out hover:border-primary/30 hover:shadow-md",
+          leaving === "done" && "scale-95 opacity-0",
+          leaving === "later" && "translate-y-3 opacity-0"
+        )}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <p className="text-sm font-semibold leading-snug">{task.title || "Task"}</p>
+          {/* Every task here is open; only one that was put off says something new. */}
+          {task.status === "pending" ? null : (
+            <Badge variant="outline" className="shrink-0 text-[10px]">
+              {humanizeEnum(task.status)}
+            </Badge>
+          )}
+        </div>
+        {task.notes ? <p className="line-clamp-2 text-xs text-muted-foreground">{task.notes}</p> : null}
 
-              {t.notes ? (
-                <p className="line-clamp-2 text-xs text-muted-foreground">{t.notes}</p>
-              ) : null}
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
+          <p className="text-xs text-muted-foreground">
+            Due {safeDate(task.due_at)}
+            {/* The queues never linked anywhere, so a task told you what to do but not
+                who it was about. */}
+            {task.lead_id ? (
+              <>
+                {" · "}
+                <Link href={`/leads/${task.lead_id}`} className="font-medium text-[#0B7FB3] hover:underline">
+                  Open lead
+                </Link>
+              </>
+            ) : null}
+          </p>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs text-muted-foreground">
-                  Due {safeDate(t.due_at)}
-                  {/* The queues never linked anywhere, so a task told you what to do but not
-                      who it was about. */}
-                  {t.lead_id ? (
-                    <>
-                      {" · "}
-                      <Link
-                        href={`/leads/${t.lead_id}`}
-                        className="font-medium text-[#0B7FB3] hover:underline"
-                      >
-                        Open lead
-                      </Link>
-                    </>
-                  ) : null}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1">
-                  <TaskDrawer
-                    task={t}
-                    trigger={
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8"
-                        aria-label={`Edit ${t.title}`}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                    }
-                  />
-
-                  {!done ? (
-                    <>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 gap-1 text-xs"
-                            disabled={disabled}
-                          >
-                            <Clock className="h-3.5 w-3.5" />
-                            Snooze
-                            <ChevronDown className="h-3 w-3" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          {SNOOZE_OPTIONS.map((option) => (
-                            <DropdownMenuItem
-                              key={option.days}
-                              onClick={() => onSnooze(t, option.days)}
-                            >
-                              {option.label}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 gap-1.5 text-xs"
-                        disabled={disabled}
-                        onClick={() => onComplete(t)}
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        Complete
-                      </Button>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        );
-      })}
+          <div className="flex shrink-0 items-center gap-1">
+            <TaskDrawer
+              task={task}
+              trigger={
+                <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`Edit ${task.title}`}>
+                  <Pencil className="h-3.5 w-3.5" />
+                </Button>
+              }
+            />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="ghost" className="gap-1">
+                  <Clock className="h-3.5 w-3.5" />
+                  Snooze
+                  <ChevronDown className="h-3 w-3" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {SNOOZE_OPTIONS.map((option) => (
+                  <DropdownMenuItem key={option.days} onSelect={() => leave("later", () => onSnooze(option.days))}>
+                    {option.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
+              size="sm"
+              variant="outline"
+              className={cn("gap-1.5", leaving === "done" && "border-emerald-500 bg-emerald-500 text-white")}
+              onClick={() => leave("done", onComplete)}
+            >
+              <Check className="h-3.5 w-3.5" />
+              Complete
+            </Button>
+          </div>
+        </div>
+      </Card>
     </div>
   );
 }

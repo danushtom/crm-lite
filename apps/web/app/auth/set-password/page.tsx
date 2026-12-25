@@ -1,9 +1,10 @@
 import { Suspense } from "react";
+import { AuthFallback } from "@/components/auth/auth-shell";
 import SetPasswordInner from "./set-password-inner";
 
 export default function SetPasswordPage() {
   return (
-    <Suspense fallback={<div className="flex min-h-screen items-center justify-center">Loading…</div>}>
+    <Suspense fallback={<AuthFallback />}>
       <SetPasswordInner />
     </Suspense>
   );

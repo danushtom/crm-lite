@@ -1,31 +1,32 @@
-import { LeadSubnav } from "@/components/leads/lead-subnav";
+"use client";
+
+import { Card } from "@dracara/ui";
+import { useParams } from "next/navigation";
 import { LeadHero } from "@/components/leads/lead-hero";
+import { LeadSubnav } from "@/components/leads/lead-subnav";
+import { BackLink } from "@/components/shared/record";
+import { ErrorState } from "@/components/shared/states";
+import { useLead } from "@/lib/records";
 
-import { ChevronLeft } from "lucide-react";
-import Link from "next/link";
+export default function LeadLayout({ children }: { children: React.ReactNode }) {
+  const { id } = useParams<{ id: string }>();
+  const { data, error, refetch } = useLead(id);
 
-export default async function LeadLayout({
-  children,
-  params,
-}: {
-  children: React.ReactNode;
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
   return (
-    <div className="w-full space-y-4 pb-12 pt-2">
-      <div className="flex items-center gap-2">
-        <Link 
-          href="/leads" 
-          className="group inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ChevronLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
-          Back to Leads
-        </Link>
-      </div>
-      <LeadHero id={id} />
-      <LeadSubnav id={id} />
-      {children}
+    <div className="space-y-4 pb-8">
+      <BackLink href="/leads">All leads</BackLink>
+      {/* Said once here for all pages of a lead. They used to show placeholders for ever. */}
+      {error && !data ? (
+        <Card>
+          <ErrorState error={error} what="this lead" onRetry={() => void refetch()} />
+        </Card>
+      ) : (
+        <>
+          <LeadHero id={id} />
+          <LeadSubnav id={id} />
+          {children}
+        </>
+      )}
     </div>
   );
 }

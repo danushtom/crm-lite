@@ -1,9 +1,6 @@
 "use client";
 
-import type { CompanyRow, ContactRow, LeadRow } from "@dracara/types";
-
-/** POST /leads returns the lead together with the pursuit it opened. */
-type LeadCreated = { lead: LeadRow; opportunities: { id: string }[] };
+import type { LeadRow } from "@dracara/types";
 import {
   Button,
   Input,
@@ -15,11 +12,14 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@dracara/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Plus, Target } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Plus, Target } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { apiFetch, apiListAll } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
+import { labelClass, selectClass } from "@/components/shared/entity-drawer";
+import { SearchSelect } from "@/components/shared/search-select";
+import { useAllCompanies, useAllContacts } from "@/lib/queries";
 import { describeError } from "@/lib/use-api-mutation";
 import {
   CURRENCY_OPTIONS,
@@ -30,10 +30,8 @@ import {
   parseTags,
 } from "@/lib/forms";
 
-const selectClass =
-  "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
-
-const labelClass = "text-xs font-bold uppercase tracking-widest text-muted-foreground";
+/** POST /leads returns the lead together with the pursuit it opened. */
+type LeadCreated = { lead: LeadRow; opportunities: { id: string }[] };
 
 const EMPTY_FORM = {
   company_id: "",
@@ -56,17 +54,8 @@ export function AddLeadDrawer() {
   const set = <K extends keyof typeof EMPTY_FORM>(key: K, value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
 
-  const { data: companies = [] } = useQuery({
-    queryKey: ["companies", "add-lead"],
-    queryFn: () => apiListAll<CompanyRow>("/companies"),
-    enabled: open,
-  });
-
-  const { data: contacts = [] } = useQuery({
-    queryKey: ["contacts", "add-lead"],
-    queryFn: () => apiListAll<ContactRow>("/contacts"),
-    enabled: open,
-  });
+  const { data: companies = [] } = useAllCompanies(open);
+  const { data: contacts = [] } = useAllContacts(open);
 
   // A lead's primary contact must belong to the selected company.
   const companyContacts = useMemo(
@@ -133,22 +122,23 @@ export function AddLeadDrawer() {
       <SheetTrigger asChild>
         <Button
           size="sm"
-          className="h-8 gap-1.5 rounded-md bg-[#0A1128] px-3 text-xs font-semibold text-white hover:bg-[#1a2a53]"
+          variant="navy"
+          className="font-semibold"
         >
           <Plus className="h-3.5 w-3.5" />
-          Add Lead
+          Add lead
         </Button>
       </SheetTrigger>
 
       <SheetContent
         side="right"
-        className="w-[400px] overflow-y-auto border-l border-border/60 sm:w-[540px]"
+        className="w-full overflow-y-auto border-l border-border/60 sm:max-w-[540px]"
       >
         <SheetHeader className="border-b border-border/50 pb-4">
           <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-[#0B7FB3]/10 text-[#0B7FB3] dark:bg-[#0B7FB3]/25 dark:text-[#4FB8E3]">
             <Target className="h-5 w-5" />
           </div>
-          <SheetTitle className="text-xl">Add New Lead</SheetTitle>
+          <SheetTitle className="text-xl">Add a lead</SheetTitle>
           <SheetDescription>
             Creates the lead plus its pipeline card and CRM intelligence panel.
           </SheetDescription>
@@ -160,50 +150,38 @@ export function AddLeadDrawer() {
               <label htmlFor="lead-company" className={labelClass}>
                 Company <span className="text-destructive">*</span>
               </label>
-              <select
+              <SearchSelect
                 id="lead-company"
-                className={selectClass}
                 value={form.company_id}
-                onChange={(e) => {
-                  set("company_id", e.target.value);
+                onChange={(id) => {
+                  set("company_id", id);
                   set("primary_contact_id", "");
                 }}
-                required
-              >
-                <option value="">Select a company</option>
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                options={companies.map((c) => ({ value: c.id, label: c.name, hint: c.industry }))}
+                placeholder="Find a company"
+                empty="No company with that name. Add it under Companies first."
+              />
             </div>
 
             <div className="space-y-2">
               <label htmlFor="lead-contact" className={labelClass}>
                 Primary Contact
               </label>
-              <select
+              <SearchSelect
                 id="lead-contact"
-                className={selectClass}
+                clearable
                 value={form.primary_contact_id}
-                onChange={(e) => set("primary_contact_id", e.target.value)}
-                disabled={!form.company_id}
-              >
-                <option value="">
-                  {!form.company_id
-                    ? "Select a company first"
+                onChange={(id) => set("primary_contact_id", id)}
+                options={companyContacts.map((c) => ({ value: c.id, label: c.full_name, hint: c.role }))}
+                disabled={!form.company_id || companyContacts.length === 0}
+                placeholder={
+                  !form.company_id
+                    ? "Choose a company first"
                     : companyContacts.length === 0
                       ? "No contacts at this company"
-                      : "Select a contact"}
-                </option>
-                {companyContacts.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.full_name}
-                    {c.role ? ` — ${c.role}` : ""}
-                  </option>
-                ))}
-              </select>
+                      : "Find a contact"
+                }
+              />
             </div>
 
             <div className="grid grid-cols-2 gap-4">
@@ -275,7 +253,7 @@ export function AddLeadDrawer() {
                   id="lead-value"
                   type="number"
                   min={0}
-                  step="1000"
+                  step="any"
                   inputMode="numeric"
                   placeholder="1500000"
                   value={form.quoted_value}
@@ -347,23 +325,12 @@ export function AddLeadDrawer() {
             </div>
           </div>
 
-          <SheetFooter className="border-t border-border/50 pt-6">
+          <SheetFooter className="sticky -bottom-6 -mx-6 -mb-6 border-t border-border/50 bg-background/95 px-6 py-4 backdrop-blur">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              className="bg-[#0A1128] text-white hover:bg-[#1a2a53]"
-              disabled={!canSubmit}
-            >
-              {createLead.isPending ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Creating…
-                </>
-              ) : (
-                "Create Lead"
-              )}
+            <Button type="submit" variant="navy" pending={createLead.isPending} disabled={!canSubmit}>
+              {createLead.isPending ? "Creating…" : "Create lead"}
             </Button>
           </SheetFooter>
         </form>

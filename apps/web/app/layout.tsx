@@ -28,7 +28,20 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <body className={`${inter.variable} ${jetMono.variable} min-h-screen font-sans`}>
         <Providers>{children}</Providers>
-        <Toaster richColors position="top-right" />
+        {/* At the bottom, where a message covers neither the search nor the bell. */}
+        <Toaster
+          position="bottom-right"
+          toastOptions={{
+            classNames: {
+              toast: "!rounded-xl !border-border/70 !bg-card !text-foreground !shadow-lg",
+              description: "!text-muted-foreground",
+              actionButton: "!rounded-full !bg-foreground !px-3 !text-background",
+              success: "[&_[data-icon]]:!text-emerald-600",
+              error: "[&_[data-icon]]:!text-destructive",
+              warning: "[&_[data-icon]]:!text-amber-500",
+            },
+          }}
+        />
       </body>
     </html>
   );

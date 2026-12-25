@@ -1,4 +1,4 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@dracara/ui";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, Skeleton } from "@dracara/ui";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -15,11 +15,11 @@ export function AuthShell({
   footer?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F9FAFB] p-4 dark:bg-background">
-      <Card className="w-full max-w-md rounded-2xl border-[#E5E7EB] bg-white shadow-[0_1px_3px_rgba(15,23,42,0.06)] dark:border-border dark:bg-card">
+    <div className="flex min-h-screen items-center justify-center bg-[hsl(var(--canvas))] p-4">
+      <Card className="w-full max-w-md rounded-2xl shadow-[0_8px_40px_-16px_rgba(15,23,42,0.18)] animate-in fade-in slide-in-from-bottom-2 duration-500">
         <CardHeader className="space-y-1">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Dracara Growth OS</p>
-          <CardTitle className="text-2xl font-semibold tracking-tight">{title}</CardTitle>
+          {title ? <CardTitle className="text-2xl font-semibold tracking-tight">{title}</CardTitle> : null}
           {description ? <CardDescription>{description}</CardDescription> : null}
         </CardHeader>
         <CardContent>
@@ -32,7 +32,21 @@ export function AuthShell({
 }
 
 export const authButtonClass =
-  "w-full rounded-lg bg-[#0A1128] font-semibold text-white hover:bg-[#151f3d]";
+  "h-10 w-full bg-[#0A1128] font-semibold text-white hover:bg-[#1a2a53] hover:shadow-md";
+
+/** Stands where the form will be, for the moment it takes to read the address. */
+export function AuthFallback() {
+  return (
+    <AuthShell title="">
+      <div className="space-y-5" aria-busy aria-label="Loading">
+        <Skeleton className="h-7 w-32" />
+        <Skeleton className="h-9 w-full rounded-lg" />
+        <Skeleton className="h-9 w-full rounded-lg" />
+        <Skeleton className="h-10 w-full rounded-full" />
+      </div>
+    </AuthShell>
+  );
+}
 
 export function AuthLink({ href, children }: { href: string; children: ReactNode }) {
   return (

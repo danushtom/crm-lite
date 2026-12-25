@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Input } from "@dracara/ui";
-import { AuthShell, Field, authButtonClass } from "@/components/auth/auth-shell";
+import { AuthFallback, AuthShell, Field, authButtonClass } from "@/components/auth/auth-shell";
 import { safeNext } from "@/lib/auth";
 import { normalizeTotp } from "@/lib/mfa";
 import { createClient } from "@/lib/supabase/client";
@@ -10,7 +10,7 @@ import { Suspense, useEffect, useState } from "react";
 
 export default function VerifyPage() {
   return (
-    <Suspense fallback={<div className="flex min-h-screen items-center justify-center">Loading…</div>}>
+    <Suspense fallback={<AuthFallback />}>
       <VerifyInner />
     </Suspense>
   );
@@ -89,8 +89,12 @@ function VerifyInner() {
             required
           />
         </Field>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
-        <Button type="submit" className={authButtonClass} disabled={loading || !factorId}>
+        {error ? (
+            <p role="alert" className="text-sm text-destructive animate-in fade-in slide-in-from-top-1 duration-200">
+              {error}
+            </p>
+          ) : null}
+        <Button type="submit" className={authButtonClass} pending={loading} disabled={!factorId}>
           {loading ? "Verifying…" : "Verify"}
         </Button>
         <p className="text-center text-xs text-muted-foreground">

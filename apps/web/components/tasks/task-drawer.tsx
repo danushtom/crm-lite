@@ -1,14 +1,14 @@
 "use client";
 
-import { Button } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Trash2 } from "lucide-react";
+import { CheckSquare } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch, apiList } from "@/lib/api";
 import { compactPayload } from "@/lib/forms";
 import { useApiMutation } from "@/lib/use-api-mutation";
 import {
+  DrawerDelete,
   EntityDrawer,
   SelectField,
   TextField,
@@ -91,18 +91,19 @@ export function TaskDrawer({
       return apiFetch<TaskRow>(`/tasks/${task.id}`, {
         method: "PATCH",
         headers: { "If-Match": `"${task.version}"` },
-        body: JSON.stringify(
-          compactPayload({
+        body: JSON.stringify({
+          // Always sent, so that notes can be removed again.
+          notes: form.notes.trim() || null,
+          ...compactPayload({
             title: form.title.trim(),
-            notes: form.notes.trim(),
             due_at: dueAt,
             status: form.status,
             owner_id: form.owner_id,
             // The API rejects status 'snoozed' without a date to snooze until; reuse the due
             // date, which is what the one-click Snooze action on the queue does too.
             ...(form.status === "snoozed" ? { snoozed_to: dueAt } : {}),
-          })
-        ),
+          }),
+        }),
       });
     },
     onSuccess: () => {
@@ -139,16 +140,7 @@ export function TaskDrawer({
       isPending={save.isPending || remove.isPending}
       onSubmit={() => save.mutate()}
       destructiveAction={
-        <Button
-          type="button"
-          variant="ghost"
-          className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          disabled={remove.isPending}
-          onClick={() => remove.mutate()}
-        >
-          <Trash2 className="h-4 w-4" />
-          Delete
-        </Button>
+        <DrawerDelete pending={remove.isPending} onConfirm={() => remove.mutate()} />
       }
     >
       <TextField

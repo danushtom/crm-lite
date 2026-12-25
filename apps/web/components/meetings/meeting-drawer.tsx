@@ -3,13 +3,13 @@
 import type { MeetingRow } from "@dracara/types";
 import { Button } from "@dracara/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Pencil, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, Pencil, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { compactPayload } from "@/lib/forms";
 import { useApiMutation } from "@/lib/use-api-mutation";
-import { EntityDrawer, SelectField, TextField } from "@/components/shared/entity-drawer";
+import { DrawerDelete, EntityDrawer, SelectField, TextField } from "@/components/shared/entity-drawer";
 
 const STATUS_OPTIONS = [
   { value: "scheduled", label: "Scheduled" },
@@ -160,8 +160,8 @@ export function MeetingDrawer({
   });
 
   const defaultTrigger = (
-    <Button size="sm" className="gap-2">
-      <Plus className="h-4 w-4" />
+    <Button size="sm" variant="navy">
+      <Plus className="h-3.5 w-3.5" />
       New meeting
     </Button>
   );
@@ -185,16 +185,7 @@ export function MeetingDrawer({
       onSubmit={() => save.mutate()}
       destructiveAction={
         editing ? (
-          <Button
-            type="button"
-            variant="ghost"
-            className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate()}
-          >
-            <Trash2 className="h-4 w-4" />
-            Delete
-          </Button>
+          <DrawerDelete pending={remove.isPending} onConfirm={() => remove.mutate()} />
         ) : undefined
       }
     >

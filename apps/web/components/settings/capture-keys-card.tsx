@@ -10,10 +10,10 @@ import {
   CardTitle,
   Input,
   Skeleton,
+  ConfirmDialog,
   cn,
+  enter,
   fieldLabel,
-  primaryButton,
-  toolbarButton,
 } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Eye, EyeOff, Trash2 } from "lucide-react";
@@ -21,6 +21,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { ErrorState } from "@/components/shared/states";
 import { useApiMutation } from "@/lib/use-api-mutation";
 
 type CaptureKey = {
@@ -45,8 +46,9 @@ export function CaptureKeysCard() {
   const [name, setName] = useState("");
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<CaptureKey | null>(null);
 
-  const { data: keys, isLoading, error } = useQuery({
+  const { data: keys, isLoading, error, refetch } = useQuery({
     queryKey: ["lead-capture-keys"],
     queryFn: () => apiFetch<CaptureKey[]>("/lead-capture/keys"),
     retry: false,
@@ -116,25 +118,27 @@ export function CaptureKeysCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim()) create.mutate();
+          }}
+        >
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Meta lead form"
             aria-label="Key name"
-            className="h-8 max-w-[220px] rounded-md border-border/70 text-xs"
+            className="h-8 max-w-[220px]"
           />
-          <Button
-            className={primaryButton}
-            disabled={!name.trim() || create.isPending}
-            onClick={() => create.mutate()}
-          >
-            {create.isPending ? "Creating…" : "Create key"}
+          <Button type="submit" variant="navy" size="sm" pending={create.isPending} disabled={!name.trim()}>
+            Create key
           </Button>
-        </div>
+        </form>
 
         {error ? (
-          <p className="text-sm text-destructive">{(error as Error).message}</p>
+          <ErrorState error={error} what="your keys" onRetry={() => void refetch()} className="py-4" />
         ) : isLoading ? (
           <Skeleton className="h-16 w-full" />
         ) : (keys ?? []).length === 0 ? (
@@ -147,18 +151,19 @@ export function CaptureKeysCard() {
               <li
                 key={key.id}
                 className={cn(
-                  "space-y-2 rounded-lg border border-border/60 p-3",
+                  "space-y-2 rounded-xl border border-border/70 p-3 transition-opacity duration-200",
+                  enter,
                   !key.is_active && "opacity-60"
                 )}
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold text-foreground">{key.name}</span>
                   {key.is_active ? (
-                    <Badge className="h-5 rounded-md bg-emerald-100 px-2 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
+                    <Badge className="h-5 bg-emerald-100 px-2 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
                       Active
                     </Badge>
                   ) : (
-                    <Badge variant="secondary" className="h-5 rounded-md px-2 text-[10px]">
+                    <Badge variant="secondary" className="h-5 px-2 text-[10px]">
                       Revoked
                     </Badge>
                   )}
@@ -206,7 +211,8 @@ export function CaptureKeysCard() {
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
-                    className={cn(toolbarButton, "h-7")}
+                    size="sm"
+                    className="h-7"
                     disabled={setActive.isPending}
                     onClick={() =>
                       setActive.mutate({ id: key.id, is_active: !key.is_active })
@@ -220,8 +226,7 @@ export function CaptureKeysCard() {
                     className="h-7 w-7 text-muted-foreground hover:text-destructive"
                     aria-label={`Delete ${key.name}`}
                     title="Revoking is usually better: it keeps the record of which key a lead came through."
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(key.id)}
+                    onClick={() => setDeleting(key)}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
@@ -231,7 +236,17 @@ export function CaptureKeysCard() {
           </ul>
         )}
 
-        <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3">
+        <ConfirmDialog
+          open={deleting !== null}
+          onOpenChange={(open) => !open && setDeleting(null)}
+          title={`Delete ${deleting?.name ?? "this key"}?`}
+          description="Forms that use it stop working, and this cannot be undone. Revoking has the same effect and keeps the record of which key a lead came through."
+          action="Delete key"
+          pending={remove.isPending}
+          onConfirm={() => deleting && remove.mutate(deleting.id, { onSettled: () => setDeleting(null) })}
+        />
+
+        <div className="space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3">
           <p className={fieldLabel}>How to use it</p>
           <p className="text-xs text-muted-foreground">
             POST the form to the address below with the key in an{" "}

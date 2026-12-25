@@ -138,8 +138,12 @@ export default function SignupPage() {
               required
             />
           </Field>
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          <Button type="submit" className={authButtonClass} disabled={loading}>
+          {error ? (
+            <p role="alert" className="text-sm text-destructive animate-in fade-in slide-in-from-top-1 duration-200">
+              {error}
+            </p>
+          ) : null}
+          <Button type="submit" className={authButtonClass} pending={loading}>
             {loading ? "Creating your workspace…" : "Create workspace"}
           </Button>
           <p className="text-center text-xs text-muted-foreground">

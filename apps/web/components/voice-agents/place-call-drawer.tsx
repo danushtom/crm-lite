@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { apiListAll } from "@/lib/api";
 import { apiFetch } from "@/lib/api";
 import { useApiMutation } from "@/lib/use-api-mutation";
-import { EntityDrawer, SelectField, TextareaField } from "@/components/shared/entity-drawer";
+import { EntityDrawer, SearchField, TextareaField } from "@/components/shared/entity-drawer";
 import type { CallSummary, ContactRow, VoiceAgent } from "@dracara/types";
 
 /**
@@ -90,13 +90,13 @@ export function PlaceCallDrawer({ agent, trigger }: { agent: VoiceAgent; trigger
         </p>
       ) : null}
 
-      <SelectField
+      <SearchField
         id="place-call-contact"
         label="Contact"
         value={contactId}
         onChange={setContactId}
         placeholder={callable.length === 0 ? "No contacts have consented yet" : "Select a contact"}
-        options={callable.map((c) => ({ value: c.id, label: `${c.full_name} — ${c.phone}` }))}
+        options={callable.map((c) => ({ value: c.id, label: c.full_name, hint: c.phone }))}
         required
         hint="Only contacts with a phone number and recorded AI-call consent can be dialled. Record consent on the contact's detail page."
       />

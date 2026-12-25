@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { compactPayload } from "@/lib/forms";
+import { labelOf } from "@/lib/stages";
 import { useApiMutation } from "@/lib/use-api-mutation";
 import { EntityDrawer, TextField, TextareaField } from "@/components/shared/entity-drawer";
 import type { ActivityType } from "@dracara/types";
@@ -24,15 +25,25 @@ export function LogActivityDrawer({
   title,
   trigger,
   onLogged,
+  open: openedByParent,
+  onOpenChange,
 }: {
   leadId: string;
   type: ActivityType;
   title: string;
-  trigger: ReactNode;
+  trigger?: ReactNode;
   onLogged?: () => void;
+  /** Controlled mode, for a drawer that a menu opens. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = openedByParent ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  };
   const [description, setDescription] = useState("");
   const [outcome, setOutcome] = useState("");
 
@@ -53,9 +64,9 @@ export function LogActivityDrawer({
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["activities", leadId] });
-      qc.invalidateQueries({ queryKey: ["leads", leadId] });
-      qc.invalidateQueries({ queryKey: ["lead-detail", leadId] });
-      toast.success(`${title} logged`);
+      qc.invalidateQueries({ queryKey: ["lead", leadId] });
+      qc.invalidateQueries({ queryKey: ["leads"] });
+      toast.success(`${labelOf(type)} logged`);
       onLogged?.();
       setOpen(false);
     },

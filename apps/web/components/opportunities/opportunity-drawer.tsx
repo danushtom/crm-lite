@@ -3,13 +3,15 @@
 import type { LeadStage, OpportunityRow } from "@dracara/types";
 import { Button, Input } from "@dracara/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { KanbanSquare, Pencil, Trash2 } from "lucide-react";
+import { KanbanSquare, Pencil } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
-import { CURRENCY_OPTIONS, LEAD_STAGE_OPTIONS, compactPayload } from "@/lib/forms";
+import { CURRENCY_OPTIONS, LEAD_STAGE_OPTIONS, changedFields, compactPayload } from "@/lib/forms";
+import { useOpportunity } from "@/lib/records";
 import { useApiMutation } from "@/lib/use-api-mutation";
-import { EntityDrawer, SelectField, TextField } from "@/components/shared/entity-drawer";
+import { DrawerDelete, EntityDrawer, SelectField, TextField } from "@/components/shared/entity-drawer";
 
 const STATUS_OPTIONS = [
   { value: "active", label: "Active" },
@@ -52,17 +54,27 @@ function toForm(o: OpportunityRow): Form {
  * pursuit at a time; the API says so plainly if you try to open a second.
  */
 export function OpportunityDrawer({
-  opportunity,
+  opportunity: given,
+  opportunityId,
   leadId,
   trigger,
 }: {
   opportunity?: OpportunityRow;
+  /**
+   * Instead of `opportunity`, where only a summary of it is at hand. The drawer loads the rest,
+   * above all its version: a summary has none, and saving one was always refused.
+   */
+  opportunityId?: string;
   leadId?: string;
   trigger?: React.ReactNode;
 }) {
-  const editing = Boolean(opportunity);
+  const editing = Boolean(given || opportunityId);
   const qc = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const { data: loaded } = useOpportunity(open && !given ? opportunityId : null);
+  const opportunity = given ?? loaded;
   const [form, setForm] = useState<Form>(opportunity ? toForm(opportunity) : EMPTY);
 
   useEffect(() => {
@@ -73,9 +85,9 @@ export function OpportunityDrawer({
     setForm((prev) => ({ ...prev, [key]: value }));
 
   const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["lead"] });
     qc.invalidateQueries({ queryKey: ["opportunities"] });
     qc.invalidateQueries({ queryKey: ["opportunity"] });
-    qc.invalidateQueries({ queryKey: ["opportunity-by-lead"] });
     qc.invalidateQueries({ queryKey: ["leads"] });
     qc.invalidateQueries({ queryKey: ["dashboard"] });
   };
@@ -89,27 +101,26 @@ export function OpportunityDrawer({
   const save = useApiMutation({
     errorTitle: editing ? "Could not save opportunity" : "Could not open opportunity",
     mutationFn: () => {
-      const body = compactPayload({
-        title: form.title.trim(),
-        stage: form.stage,
-        currency: form.currency,
-        quoted_value: form.quoted_value ? Number(form.quoted_value) : "",
-        deal_probability: form.deal_probability ? Number(form.deal_probability) : "",
-        timeline_weeks: form.timeline_weeks ? Number(form.timeline_weeks) : "",
-        tech_stack: form.tech_stack,
-        ...(editing ? { status: form.status } : {}),
+      const fields = ({ status, ...values }: Form) => ({
+        ...values,
+        title: values.title.trim(),
+        quoted_value: values.quoted_value ? Number(values.quoted_value) : "",
+        deal_probability: values.deal_probability ? Number(values.deal_probability) : "",
+        timeline_weeks: values.timeline_weeks ? Number(values.timeline_weeks) : "",
+        // A new one is always active.
+        ...(editing ? { status } : {}),
       });
 
       if (!editing) {
         return apiFetch<OpportunityRow>(`/leads/${leadId}/opportunities`, {
           method: "POST",
-          body: JSON.stringify(body),
+          body: JSON.stringify(compactPayload(fields(form))),
         });
       }
       return apiFetch<OpportunityRow>(`/opportunities/${opportunity!.id}`, {
         method: "PATCH",
         headers: { "If-Match": `"${opportunity!.version}"` },
-        body: JSON.stringify(body),
+        body: JSON.stringify(changedFields(fields(toForm(opportunity!)), fields(form))),
       });
     },
     onSuccess: (saved) => {
@@ -131,6 +142,8 @@ export function OpportunityDrawer({
     onSuccess: () => {
       invalidate();
       toast.success("Opportunity deleted", { description: "Restore it from Settings → Recently deleted." });
+      // Its own page has nothing left to show.
+      if (pathname.includes(opportunity!.id)) router.push("/opportunities");
       setOpen(false);
     },
   });
@@ -155,21 +168,12 @@ export function OpportunityDrawer({
       }
       submitLabel={editing ? "Save changes" : "Open opportunity"}
       pendingLabel={editing ? "Saving…" : "Opening…"}
-      canSubmit={Boolean(form.title.trim()) && !probabilityError}
+      canSubmit={Boolean(form.title.trim() && form.deal_probability) && !probabilityError && (!editing || Boolean(opportunity))}
       isPending={save.isPending || remove.isPending}
       onSubmit={() => save.mutate()}
       destructiveAction={
         editing ? (
-          <Button
-            type="button"
-            variant="ghost"
-            className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate()}
-          >
-            <Trash2 className="h-4 w-4" />
-            Delete
-          </Button>
+          <DrawerDelete pending={remove.isPending} onConfirm={() => remove.mutate()} />
         ) : undefined
       }
     >
@@ -211,7 +215,7 @@ export function OpportunityDrawer({
             label="Quoted value"
             type="number"
             min={0}
-            step="1000"
+            step="any"
             inputMode="numeric"
             placeholder="1500000"
             value={form.quoted_value}

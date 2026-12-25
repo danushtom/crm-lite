@@ -127,7 +127,7 @@ function State({
 
 export default function GoogleCallbackPage() {
   return (
-    <Suspense fallback={<p className="p-8 text-sm text-muted-foreground">Loading…</p>}>
+    <Suspense fallback={null}>
       <CallbackInner />
     </Suspense>
   );

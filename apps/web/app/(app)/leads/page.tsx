@@ -1,411 +1,291 @@
 "use client";
 
-import type { CompanyRow, ContactRow, LeadWithOpportunities } from "@dracara/types";
-import { Badge, Button, Card, CardContent, Input, Skeleton } from "@dracara/ui";
-import { useQuery } from "@tanstack/react-query";
-import {
-  ChevronsUpDown,
-  Clock3,
-  LayoutGrid,
-  List,
-  Search,
-  Sparkles,
-  Target,
-  WalletCards,
-  X,
-} from "lucide-react";
-import { useState, useMemo } from "react";
+import { Badge, Button, Skeleton } from "@dracara/ui";
+import { Sparkles, Target } from "lucide-react";
 import Link from "next/link";
-import { apiListAll } from "@/lib/api";
-import { AddLeadDrawer } from "@/components/leads/add-lead-drawer";
+import { useMemo, useState } from "react";
 import { AskAiDrawer } from "@/components/ai/ask-ai-drawer";
-import { LeadsGallery } from "@/components/leads/leads-gallery";
-import { TablePagination } from "@/components/shared/table-pagination";
-import { StatsStrip } from "@/components/shared/stats-strip";
-import { RowCheckbox, SelectPageCheckbox, useRowSelection } from "@/components/shared/bulk-actions";
+import { AddLeadDrawer } from "@/components/leads/add-lead-drawer";
 import { LeadBulkActions } from "@/components/leads/lead-bulk-actions";
-import { compareValues, usePagination, useSort } from "@/lib/use-table-controls";
-import { useRouter, useSearchParams, usePathname } from "next/navigation";
-import { cn } from "@dracara/ui";
+import { LeadsGallery } from "@/components/leads/leads-gallery";
+import { useRowSelection } from "@/components/shared/bulk-actions";
+import { DataTable, type Column } from "@/components/shared/data-table";
+import { SortMenu } from "@/components/shared/gallery";
+import { ListToolbar, ToolbarSearch, useListView } from "@/components/shared/list-toolbar";
+import { EmptyState } from "@/components/shared/states";
+import { StatsStrip } from "@/components/shared/stats-strip";
+import { TablePagination } from "@/components/shared/table-pagination";
+import { count, parseDate } from "@/lib/format";
 import { leadCurrency, leadScore, leadStage, leadValue } from "@/lib/leads";
+import { addTo, formatMoney, formatTotals, mainCurrency, type CurrencyTotals } from "@/lib/money";
+import { useAllContacts, useAllLeads } from "@/lib/queries";
+import { stageBadge, labelOf } from "@/lib/stages";
+import { compareValues, usePagination, useSort } from "@/lib/use-table-controls";
+import { useSearchText } from "@/lib/use-url-state";
 
 type LeadSortKey = "projectType" | "stage" | "score" | "value" | "source" | "nextFollowup";
 
-const SORTABLE_COLUMNS: { key: LeadSortKey; label: string }[] = [
-  { key: "projectType", label: "Project Name" },
+const SORT_OPTIONS: { key: LeadSortKey; label: string }[] = [
+  { key: "projectType", label: "Project" },
   { key: "stage", label: "Stage" },
   { key: "score", label: "Score" },
   { key: "value", label: "Value" },
   { key: "source", label: "Source" },
-  { key: "nextFollowup", label: "Next Follow-up" },
+  { key: "nextFollowup", label: "Next follow-up" },
 ];
 
-type LeadWithCo = LeadWithOpportunities & {
-  companies?: { name?: string; segment?: string | null } | null;
+export type LeadListRow = {
+  id: string;
+  projectType: string;
+  companyName: string;
+  contactName: string;
+  /** Display label, e.g. "Proposal sent". */
+  stage: string;
+  /** The raw `lead_stage` value, used for the badge colour. */
+  rawStage: string | null;
+  value: number;
+  currency: string;
+  source: string;
+  score: number;
+  /** Raw ISO date or null, never a pre-formatted string. */
+  nextFollowup: string | null;
 };
 
-const STAGE_VARIANTS: Record<string, string> = {
-  prospect: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
-  contacting: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
-  discovery_scheduled: "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300",
-  requirements_gathering: "bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300",
-  solution_design: "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300",
-  proposal_sent: "bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-900/30 dark:text-fuchsia-300",
-  negotiation: "bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-300",
-  won: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
-  delivery_transition: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
-  on_hold: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
-  followup_later: "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300",
-  lost: "bg-rose-100 text-rose-700 dark:rose-900/30 dark:text-rose-300",
-};
-
-function formatCompactCurrency(n: number, currency: string = "USD"): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: currency,
-    notation: "compact",
-    maximumFractionDigits: 1,
-    minimumFractionDigits: 0,
-  }).format(n);
-}
+const COLUMNS: Column<LeadListRow, LeadSortKey>[] = [
+  {
+    key: "project",
+    header: "Project",
+    sortKey: "projectType",
+    skeleton: (
+      <div className="space-y-1.5">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-3 w-24" />
+      </div>
+    ),
+    cell: (lead) => (
+      <div className="leading-tight">
+        <Link
+          href={`/leads/${lead.id}`}
+          className="text-[13px] font-semibold text-foreground underline-offset-2 hover:underline"
+        >
+          {lead.projectType} at {lead.companyName}
+        </Link>
+        <p className="mt-0.5 text-[11px] text-muted-foreground">{lead.contactName}</p>
+      </div>
+    ),
+  },
+  {
+    key: "stage",
+    header: "Stage",
+    sortKey: "stage",
+    skeleton: <Skeleton className="h-5 w-20 rounded-full" />,
+    cell: (lead) => <Badge className={`font-medium ${stageBadge(lead.rawStage)}`}>{lead.stage}</Badge>,
+  },
+  {
+    key: "score",
+    header: "Score",
+    sortKey: "score",
+    skeleton: <Skeleton className="h-5 w-9 rounded-full" />,
+    cell: (lead) => (
+      <Badge
+        variant="outline"
+        className={
+          lead.score >= 80 ? "border-orange-500 text-orange-600 dark:border-orange-400 dark:text-orange-400" : ""
+        }
+      >
+        {lead.score}
+      </Badge>
+    ),
+  },
+  {
+    key: "value",
+    header: "Value",
+    sortKey: "value",
+    skeletonWidth: "w-16",
+    className: "font-medium tabular-nums text-foreground",
+    cell: (lead) => (lead.value > 0 ? formatMoney(lead.value, lead.currency, { compact: true }) : "—"),
+  },
+  {
+    key: "source",
+    header: "Source",
+    sortKey: "source",
+    skeletonWidth: "w-20",
+    className: "text-muted-foreground",
+    cell: (lead) => lead.source,
+  },
+  {
+    key: "followup",
+    header: "Next follow-up",
+    sortKey: "nextFollowup",
+    skeletonWidth: "w-16",
+    className: "text-muted-foreground",
+    cell: (lead) =>
+      lead.nextFollowup
+        ? parseDate(lead.nextFollowup).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+        : "Not set",
+  },
+];
 
 export default function LeadsPage() {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const viewMode = searchParams.get("view") || "list";
-
+  const { view, switcher } = useListView();
   const [showAi, setShowAi] = useState(false);
-  // Seeded from ?q= so the global search in the top bar lands here with its term applied.
-  const [searchQuery, setSearchQuery] = useState(searchParams.get("q") ?? "");
+  const [searchQuery, setSearchQuery] = useSearchText();
   const { sortKey, sortDirection, toggleSort } = useSort<LeadSortKey>("score", "desc");
-  const { data: leads = [], isLoading: leadsLoading, error: leadsError } = useQuery({
-    queryKey: ["leads", "leads-page"],
-    queryFn: () => apiListAll<LeadWithCo>("/leads"),
-  });
+  const { data: leads = [], isLoading, error, refetch } = useAllLeads();
+  // The page only waits for the leads; the names of the contacts fill in when they come.
+  const { data: contacts = [] } = useAllContacts();
 
-  const { data: contacts = [] } = useQuery({
-    queryKey: ["contacts", "leads-page"],
-    queryFn: () => apiListAll<ContactRow>("/contacts"),
-  });
-
-  // Only block on leads — contacts resolves incrementally and fills in contact names
-  const isLoading = leadsLoading;
-  const error = leadsError as Error | null;
-
-  const rows = useMemo(() => {
-    const contactsById = new Map<string, ContactRow>();
-    for (const contact of contacts) {
-      contactsById.set(contact.id, contact);
-    }
-
+  const rows = useMemo<LeadListRow[]>(() => {
+    const names = new Map(contacts.map((contact) => [contact.id, contact.full_name]));
     return leads.map((lead) => {
-      const contact = lead.primary_contact_id ? contactsById.get(lead.primary_contact_id) : undefined;
-      const companyName = lead.companies?.name ?? "Unknown Company";
-      
-      const projectTypeStr = lead.project_type.replace(/_/g, " ");
-      const sourceStr = lead.lead_source.replace(/_/g, " ");
       const stage = leadStage(lead);
-      const stageStr = (stage ?? "no pursuit").replace(/_/g, " ");
-
       return {
         id: lead.id,
-        projectType: projectTypeStr.charAt(0).toUpperCase() + projectTypeStr.slice(1),
-        companyName,
-        contactName: contact?.full_name ?? "No contact",
-        stage: stageStr.charAt(0).toUpperCase() + stageStr.slice(1),
+        projectType: labelOf(lead.project_type),
+        companyName: lead.companies?.name ?? "Unknown company",
+        contactName: (lead.primary_contact_id && names.get(lead.primary_contact_id)) || "No contact",
+        stage: labelOf(stage),
         rawStage: stage,
         value: leadValue(lead),
         currency: leadCurrency(lead),
-        source: sourceStr.charAt(0).toUpperCase() + sourceStr.slice(1),
+        source: labelOf(lead.lead_source),
         score: leadScore(lead),
-        // Raw ISO date, not a display string: the gallery formats it as a relative distance
-        // and would throw on a pre-formatted value (new Date("Not set") is an Invalid Date).
         nextFollowup: lead.next_followup_date ?? null,
-        nextFollowupLabel: lead.next_followup_date
-          ? new Date(lead.next_followup_date).toLocaleDateString(undefined, { month: "short", day: "numeric" })
-          : "Not set",
       };
     });
   }, [leads, contacts]);
 
-  const searchedRows = useMemo(() => {
+  const shown = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(
-      (r) =>
-        r.projectType.toLowerCase().includes(q) ||
-        r.companyName.toLowerCase().includes(q) ||
-        r.contactName.toLowerCase().includes(q) ||
-        r.stage.toLowerCase().includes(q) ||
-        r.source.toLowerCase().includes(q)
-    );
-  }, [rows, searchQuery]);
+    const found = q
+      ? rows.filter((r) =>
+          [r.projectType, r.companyName, r.contactName, r.stage, r.source].some((text) => text.toLowerCase().includes(q))
+        )
+      : [...rows];
+    return found.sort((a, b) => compareValues(a[sortKey], b[sortKey], sortDirection));
+  }, [rows, searchQuery, sortKey, sortDirection]);
 
-  const sortedRows = useMemo(() => {
-    return [...searchedRows].sort((a, b) =>
-      compareValues(a[sortKey as keyof typeof a], b[sortKey as keyof typeof b], sortDirection)
-    );
-  }, [searchedRows, sortKey, sortDirection]);
-
-  const pagination = usePagination(sortedRows);
-  const selectableIds = useMemo(() => searchedRows.map((r) => r.id), [searchedRows]);
+  const pagination = usePagination(shown);
+  const selectableIds = useMemo(() => shown.map((r) => r.id), [shown]);
   const selection = useRowSelection(selectableIds);
 
   const summary = useMemo(() => {
-    const totalValue = rows.reduce((sum, row) => sum + row.value, 0);
-    const hotCount = rows.filter((r) => r.score >= 80).length;
-
+    const total: CurrencyTotals = {};
     // Value and score per source. The score shown on each tile used to be
     // `80 + (globalAverage % 15)` -- the same number on all four tiles regardless of source,
     // which is why every card read "Avg score 85". It is now that source's own average.
-    const bySource = new Map<string, { value: number; scoreTotal: number; count: number }>();
+    const bySource = new Map<string, { value: CurrencyTotals; scoreTotal: number; count: number }>();
     for (const row of rows) {
-      const entry = bySource.get(row.source) ?? { value: 0, scoreTotal: 0, count: 0 };
-      entry.value += row.value;
+      addTo(total, row.value, row.currency);
+      const entry = bySource.get(row.source) ?? { value: {}, scoreTotal: 0, count: 0 };
+      addTo(entry.value, row.value, row.currency);
       entry.scoreTotal += row.score;
       entry.count += 1;
       bySource.set(row.source, entry);
     }
-
-    const campaigns = Array.from(bySource.entries())
-      .map(([name, entry]) => ({
-        name,
-        value: entry.value,
-        count: entry.count,
-        avgScore: entry.count > 0 ? Math.round(entry.scoreTotal / entry.count) : 0,
-      }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 4);
-
+    // Sources are ranked by the currency most of the pipeline is in. Adding up different
+    // currencies would rank them by a number that means nothing.
+    const main = mainCurrency(total);
     return {
-      totalValue,
-      hotCount,
-      totalLeads: rows.length,
-      campaigns,
+      total,
+      hotCount: rows.filter((r) => r.score >= 80).length,
+      sources: [...bySource.entries()]
+        .map(([name, entry]) => ({ name, ...entry, avgScore: Math.round(entry.scoreTotal / entry.count) }))
+        .sort((a, b) => (b.value[main] ?? 0) - (a.value[main] ?? 0))
+        .slice(0, 4),
     };
   }, [rows]);
 
+  const problem = leads.length ? null : error;
+  const empty = searchQuery.trim() ? (
+    <EmptyState
+      icon={Target}
+      title={`No lead matches “${searchQuery.trim()}”`}
+      action={
+        <Button variant="outline" size="sm" onClick={() => setSearchQuery("")}>
+          Clear search
+        </Button>
+      }
+    />
+  ) : (
+    <EmptyState icon={Target} title="No leads yet">
+      Add the first one, or import a list you already have.
+    </EmptyState>
+  );
+
   return (
-    <>
+    <div className="space-y-3">
       <AskAiDrawer open={showAi} onOpenChange={setShowAi} />
-      <div className="-mt-1 space-y-3">
-        <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search leads…"
-                aria-label="Search leads"
-                className="h-8 w-full rounded-md border-border/70 pl-8 pr-8 text-xs sm:w-64"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              ) : null}
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setShowAi(true)}
-              className="h-8 gap-1.5 rounded-md bg-[#0B7FB3] px-3 text-xs font-semibold text-white hover:bg-[#0a6d99]"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
+      <ListToolbar
+        left={
+          <>
+            <ToolbarSearch value={searchQuery} onChange={setSearchQuery} placeholder="Search leads…" label="Search leads" />
+            <Button type="button" size="sm" variant="outline" onClick={() => setShowAi(true)} className="gap-1.5 border-border/70">
+              <Sparkles className="h-3.5 w-3.5 text-[#0B7FB3]" />
               Ask AI
             </Button>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="inline-flex h-8 items-center rounded-md border border-border/70 bg-card p-0.5">
-              <button 
-                onClick={() => {
-                  const p = new URLSearchParams(searchParams.toString());
-                  p.set("view", "list");
-                  router.push(`${pathname}?${p.toString()}`);
-                }}
-                className={cn("inline-flex h-6 items-center gap-1 rounded px-2 text-xs transition-colors", viewMode === "list" ? "bg-muted/80 font-semibold text-foreground" : "text-muted-foreground")}
-              >
-                <List className="h-3.5 w-3.5" />
-                List
-              </button>
-              <button 
-                onClick={() => {
-                  const p = new URLSearchParams(searchParams.toString());
-                  p.set("view", "gallery");
-                  router.push(`${pathname}?${p.toString()}`);
-                }}
-                className={cn("inline-flex h-6 items-center gap-1 rounded px-2 text-xs transition-colors", viewMode === "gallery" ? "bg-muted/80 font-semibold text-foreground" : "text-muted-foreground")}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                Gallery
-              </button>
-            </div>
+          </>
+        }
+        right={
+          <>
+            {view === "gallery" ? (
+              <SortMenu options={SORT_OPTIONS} sortKey={sortKey} direction={sortDirection} onSort={toggleSort} />
+            ) : null}
+            {switcher}
             <AddLeadDrawer />
-          </div>
-        </div>
+          </>
+        }
+      />
 
       <StatsStrip
-        headlineLabel="Total Pipeline Value"
-        headline={formatCompactCurrency(summary.totalValue)}
-        headlineSuffix={`across ${summary.totalLeads} ${summary.totalLeads === 1 ? "lead" : "leads"}`}
-        badge={
-          summary.hotCount > 0
-            ? { text: `${summary.hotCount} Hot Leads`, tone: "positive" }
-            : undefined
-        }
+        loading={isLoading}
+        headlineLabel="Total pipeline value"
+        headline={formatTotals(summary.total)}
+        headlineSuffix={`across ${count(rows.length, "lead")}`}
+        badge={summary.hotCount > 0 ? { text: `${summary.hotCount} hot`, tone: "positive" } : undefined}
         emphasisLabel="Highest value"
-        tiles={summary.campaigns.map((campaign, index) => ({
-          label: campaign.name,
-          // The same formatter as the headline: the tiles used a separate toK() helper that
-          // rendered 49.4M as "$49400K", so a card and the total above it disagreed on units.
-          value: formatCompactCurrency(campaign.value),
+        tiles={summary.sources.map((source, index) => ({
+          label: source.name,
+          value: formatTotals(source.value),
           hint: (
             <>
-              {campaign.count} {campaign.count === 1 ? "lead" : "leads"} · avg score{" "}
-              <span className="font-semibold text-foreground">{campaign.avgScore}</span>
+              {count(source.count, "lead")} · avg score{" "}
+              <span className="font-semibold text-foreground">{source.avgScore}</span>
             </>
           ),
           emphasis: index === 0,
         }))}
       />
 
-      <Card className="rounded-xl border border-border/70 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
-        <CardContent className="overflow-x-auto px-3 py-2">
-          {error ? (
-            <p className="text-sm text-destructive">{error.message}</p>
-          ) : isLoading ? (
-            <table className="w-full min-w-[920px] border-collapse text-sm">
-              <thead>
-                  <tr className="border-b border-border/70 text-left text-[11px] font-semibold text-muted-foreground">
-                    <th className="w-8 py-2.5">
-                      <input type="checkbox" className="h-3.5 w-3.5 rounded border-border" disabled />
-                    </th>
-                    <th className="py-2.5 pr-4">Project Name</th>
-                    <th className="py-2.5 pr-4">Stage</th>
-                    <th className="py-2.5 pr-4">Score</th>
-                    <th className="py-2.5 pr-4">Value</th>
-                    <th className="py-2.5 pr-4">Source</th>
-                    <th className="py-2.5 pr-4">Next Follow-up</th>
-                  </tr>
-              </thead>
-              <tbody>
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i} className="border-b border-border/50">
-                    <td className="w-8 py-2.5"><Skeleton className="h-3.5 w-3.5 rounded" /></td>
-                    <td className="py-2.5 pr-4">
-                      <div className="space-y-1.5">
-                        <Skeleton className="h-4 w-32" />
-                        <Skeleton className="h-3 w-24" />
-                      </div>
-                    </td>
-                    <td className="py-2.5 pr-4"><Skeleton className="h-5 w-20 rounded-full" /></td>
-                    <td className="py-2.5 pr-4"><Skeleton className="h-5 w-8 rounded-full" /></td>
-                    <td className="py-2.5 pr-4"><Skeleton className="h-4 w-16" /></td>
-                    <td className="py-2.5 pr-4"><Skeleton className="h-4 w-20" /></td>
-                    <td className="py-2.5 pr-4"><Skeleton className="h-4 w-16" /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No leads yet.</p>
-          ) : viewMode === "gallery" ? (
-            <LeadsGallery leads={rows} />
-          ) : (
-              <table className="w-full min-w-[920px] border-collapse text-sm">
-              <thead>
-                  <tr className="border-b border-border/70 text-left text-[11px] font-semibold text-muted-foreground select-none">
-                    <th className="w-8 py-2.5">
-                      <SelectPageCheckbox
-                        selection={selection}
-                        pageIds={pagination.pageRows.map((r) => r.id)}
-                        label="leads"
-                      />
-                    </th>
-                    {SORTABLE_COLUMNS.map((col) => (
-                      <th
-                        key={col.key}
-                        className="cursor-pointer py-2.5 pr-4 hover:text-foreground"
-                        onClick={() => toggleSort(col.key)}
-                        aria-sort={
-                          sortKey === col.key
-                            ? sortDirection === "asc"
-                              ? "ascending"
-                              : "descending"
-                            : "none"
-                        }
-                      >
-                        <div className="inline-flex items-center gap-1.5">
-                          {col.label}
-                          <ChevronsUpDown
-                            className={cn("h-3 w-3", sortKey === col.key && "text-foreground")}
-                          />
-                        </div>
-                      </th>
-                    ))}
-                </tr>
-              </thead>
-              <tbody>
-                {pagination.pageRows.map((lead, index) => (
-                  <tr
-                    key={lead.id}
-                    className="group border-b border-border/50 transition-colors hover:bg-muted/30 animate-in fade-in slide-in-from-bottom-2 duration-500 fill-mode-both"
-                    style={{ animationDelay: `${index * 50}ms` }}
-                  >
-                      <td className="w-8 py-2.5">
-                        <RowCheckbox selection={selection} id={lead.id} label={`${lead.projectType} at ${lead.companyName}`} />
-                      </td>
-                      <td className="py-2.5 pr-4">
-                        <div className="leading-tight">
-                          <Link href={`/leads/${lead.id}`} className="text-[13px] font-semibold text-foreground underline-offset-2 hover:underline">
-                            {lead.projectType} at {lead.companyName}
-                          </Link>
-                          <p className="text-[11px] text-muted-foreground mt-0.5">{lead.contactName}</p>
-                        </div>
-                      </td>
-                      <td className="py-2.5 pr-4">
-                        <Badge className={`font-medium ${(lead.rawStage && STAGE_VARIANTS[lead.rawStage]) || STAGE_VARIANTS.prospect}`}>
-                          {lead.stage}
-                        </Badge>
-                      </td>
-                      <td className="py-2.5 pr-4">
-                        <Badge variant="outline" className={lead.score >= 80 ? "border-orange-500 text-orange-600 dark:border-orange-400 dark:text-orange-400" : ""}>
-                          {lead.score}
-                        </Badge>
-                      </td>
-                      <td className="py-2.5 pr-4 font-medium text-foreground">
-                        {lead.value > 0 ? formatCompactCurrency(lead.value, lead.currency) : "—"}
-                      </td>
-                      <td className="py-2.5 pr-4 text-muted-foreground">{lead.source}</td>
-                      <td className="py-2.5 pr-4 text-muted-foreground">{lead.nextFollowupLabel}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </CardContent>
-      </Card>
-
-      {viewMode === "list" ? <LeadBulkActions selection={selection} /> : null}
-
-      {viewMode === "list" ? (
-        <TablePagination
-          page={pagination.page}
-          pageCount={pagination.pageCount}
-          pageSize={pagination.pageSize}
-          total={pagination.total}
-          onPageChange={pagination.setPage}
-          onPageSizeChange={pagination.setPageSize}
+      {view === "gallery" ? (
+        <LeadsGallery leads={pagination.pageRows} loading={isLoading} error={problem} onRetry={() => void refetch()} empty={empty} />
+      ) : (
+        <DataTable
+          rows={pagination.pageRows}
+          columns={COLUMNS}
+          isLoading={isLoading}
+          error={problem}
+          onRetry={() => void refetch()}
+          emptyMessage={empty}
+          sortKey={sortKey}
+          sortDirection={sortDirection}
+          onSort={toggleSort}
+          selection={selection}
+          selectionNoun="leads"
+          rowLabel={(lead) => `${lead.projectType} at ${lead.companyName}`}
         />
-      ) : null}
-      </div>
-    </>
+      )}
+
+      {view === "list" ? <LeadBulkActions selection={selection} /> : null}
+
+      <TablePagination
+        page={pagination.page}
+        pageCount={pagination.pageCount}
+        pageSize={pagination.pageSize}
+        total={pagination.total}
+        onPageChange={pagination.setPage}
+        onPageSizeChange={pagination.setPageSize}
+      />
+    </div>
   );
 }

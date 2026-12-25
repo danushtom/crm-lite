@@ -88,7 +88,7 @@ export function DataAccessEditor({
             callback instead.
           </p>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {OPTIONAL_TOOLS.map((tool) => (
             <Toggle
               key={tool.value}
@@ -137,7 +137,7 @@ export function DataAccessEditor({
             choose fields.
           </p>
         ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {LEAD_FIELDS.map((field) => (
               <Toggle
                 key={field.value}

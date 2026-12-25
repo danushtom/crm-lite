@@ -8,9 +8,10 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, CardContent, CardHeader, CardTitle, cn } from "@dracara/ui";
+import { Button, cn } from "@dracara/ui";
 import { PhoneCall, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
+import { Section } from "@/components/shared/record";
 import { ApiError, apiFetch } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
@@ -65,24 +66,17 @@ export function PreCallBrief({ leadId }: { leadId: string }) {
   if (!status?.research_configured) return null;
 
   return (
-    <Card className="rounded-xl border border-border/70 bg-card shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/50 pb-3">
-        <CardTitle className="flex items-center gap-2 text-base font-semibold">
-          <PhoneCall className="h-4 w-4 text-muted-foreground" />
-          Pre-call brief
-        </CardTitle>
-        <Button
-          size="sm"
-          variant={brief ? "ghost" : "default"}
-          disabled={run.isPending}
-          onClick={() => run.mutate()}
-          className="gap-1.5"
-        >
+    <Section
+      icon={PhoneCall}
+      title="Pre-call brief"
+      action={
+        <Button size="sm" variant={brief ? "ghost" : "outline"} disabled={run.isPending} onClick={() => run.mutate()}>
           {brief && <RefreshCw className={cn("h-3.5 w-3.5", run.isPending && "animate-spin")} />}
           {run.isPending ? "Writing…" : brief ? "Refresh" : "Write brief"}
         </Button>
-      </CardHeader>
-      <CardContent className="space-y-3 pt-4">
+      }
+    >
+      <div className="space-y-3">
         {!brief ? (
           <p className="text-sm text-muted-foreground">
             A quick read before you call: who they are, why now, and what to ask. Uses this lead&apos;s
@@ -105,7 +99,7 @@ export function PreCallBrief({ leadId }: { leadId: string }) {
             )}
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </Section>
   );
 }

@@ -1,10 +1,11 @@
 "use client";
 
 import type { CallSummary, PhoneNumber, VoiceAgent } from "@dracara/types";
-import { Badge, Button, Card, CardContent, Skeleton, cn, primaryButton } from "@dracara/ui";
+import { Badge, Button, Card, CardContent, Skeleton, cn, liftOnHover } from "@dracara/ui";
 import { useQuery } from "@tanstack/react-query";
 import { PhoneCall, PhoneOutgoing, Sparkles, UserPlus } from "lucide-react";
 import Link from "next/link";
+import { ErrorState } from "@/components/shared/states";
 import { apiFetch, apiPage } from "@/lib/api";
 import { AgentAvatar } from "@/components/voice-agents/agent-avatar";
 import { HireAgentDrawer } from "@/components/voice-agents/hire-agent-drawer";
@@ -33,7 +34,7 @@ function AgentCard({
   const thin = script.filled <= 2;
 
   return (
-    <Card className="group relative overflow-hidden transition hover:border-[hsl(var(--primary))]/50 hover:shadow-md">
+    <Card className={cn("group relative overflow-hidden", liftOnHover)}>
       <CardContent className="space-y-3 py-5">
         <div className="flex items-start gap-3">
           <AgentAvatar
@@ -83,14 +84,14 @@ function AgentCard({
         </dl>
 
         {thin ? (
-          <p className="rounded-md border border-amber-500/40 bg-amber-50/60 px-2.5 py-1.5 text-[11px] text-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+          <p className="rounded-lg border border-amber-500/40 bg-amber-50/60 px-2.5 py-1.5 text-[11px] text-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
             Thin script — still needs {script.missing.slice(0, 2).join(" and ")}.
           </p>
         ) : (
           <div className="flex items-center gap-2">
             <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
               <div
-                className="h-full rounded-full bg-emerald-500"
+                className="h-full rounded-full bg-emerald-500 transition-[width] duration-700 ease-out"
                 style={{ width: `${(script.filled / script.total) * 100}%` }}
               />
             </div>
@@ -121,10 +122,9 @@ function AgentCard({
 }
 
 export function AgentRoster() {
-  const { data: agents, isLoading, error } = useQuery({
+  const { data: agents, isLoading, error, refetch } = useQuery({
     queryKey: ["voice-agents"],
     queryFn: () => apiFetch<VoiceAgent[]>("/voice-agents"),
-    retry: false,
   });
 
   const { data: numbers = [] } = useQuery({
@@ -148,7 +148,7 @@ export function AgentRoster() {
 
   if (isLoading) {
     return (
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {[0, 1, 2].map((i) => (
           <Skeleton key={i} className="h-64 w-full" />
         ))}
@@ -156,8 +156,12 @@ export function AgentRoster() {
     );
   }
 
-  if (error) {
-    return <p className="text-sm text-destructive">{(error as Error).message}</p>;
+  if (error && !agents) {
+    return (
+      <Card>
+        <ErrorState error={error} what="your AI agents" onRetry={() => void refetch()} />
+      </Card>
+    );
   }
 
   if (!agents?.length) {
@@ -176,7 +180,7 @@ export function AgentRoster() {
           </div>
           <HireAgentDrawer
             trigger={
-              <Button className={primaryButton}>
+              <Button variant="navy" size="sm">
                 <UserPlus className="h-4 w-4" />
                 Hire your first agent
               </Button>
@@ -213,7 +217,7 @@ export function AgentRoster() {
         </div>
         <HireAgentDrawer
           trigger={
-            <Button className={primaryButton} size="sm">
+            <Button variant="navy" size="sm">
               <UserPlus className="h-4 w-4" />
               Hire an agent
             </Button>
@@ -221,7 +225,7 @@ export function AgentRoster() {
         />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {agents.map((agent) => (
           <AgentCard
             key={agent.id}

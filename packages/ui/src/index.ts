@@ -8,3 +8,4 @@ export * from "./components/sheet";
 export * from "./components/drawer";
 export * from "./components/dropdown-menu";
 export * from "./components/skeleton";
+export * from "./components/confirm-button";

@@ -11,10 +11,13 @@
 
 import { Button, cn } from "@dracara/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2, Trash2, X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { Pop } from "@/components/shared/count";
 import { apiFetch } from "@/lib/api";
+import { count as counted } from "@/lib/format";
+import { removeRowsNow } from "@/lib/optimistic";
 import { useApiMutation } from "@/lib/use-api-mutation";
 
 export type BulkKind = "leads" | "contacts" | "companies";
@@ -80,7 +83,7 @@ export function SelectPageCheckbox({ selection, pageIds, label }: { selection: R
       ref={ref}
       type="checkbox"
       aria-label={`Select all ${label} on this page`}
-      className="h-3.5 w-3.5 rounded border-border"
+      className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-primary disabled:cursor-default"
       checked={all}
       disabled={!pageIds.length}
       onChange={(e) => selection.setMany(pageIds, e.target.checked)}
@@ -93,7 +96,7 @@ export function RowCheckbox({ selection, id, label }: { selection: RowSelection;
     <input
       type="checkbox"
       aria-label={`Select ${label}`}
-      className="h-3.5 w-3.5 rounded border-border"
+      className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-primary disabled:cursor-default"
       checked={selection.isSelected(id)}
       onChange={() => selection.toggle(id)}
       onClick={(e) => e.stopPropagation()}
@@ -103,17 +106,18 @@ export function RowCheckbox({ selection, id, label }: { selection: RowSelection;
 
 export function useBulkAction(kind: BulkKind, selection: RowSelection, noun: string) {
   const qc = useQueryClient();
-  return useApiMutation({
-    mutationFn: (request: BulkRequest) =>
-      apiFetch<BulkResult>(`/bulk/${kind}`, {
-        method: "POST",
-        body: JSON.stringify({ ...request, ids: [...selection.selected] }),
-      }),
+  const bulk = useApiMutation({
+    // The ids travel with the request: deleted rows leave the screen, and with it the
+    // selection, before the request is sent.
+    mutationFn: (request: BulkRequest & { ids: string[] }) =>
+      apiFetch<BulkResult>(`/bulk/${kind}`, { method: "POST", body: JSON.stringify(request) }),
+    onMutate: async (request) =>
+      request.action === "delete" ? removeRowsNow(qc, [kind], request.ids) : undefined,
     onSuccess: (result, request) => {
       qc.invalidateQueries({ queryKey: [kind] });
       qc.invalidateQueries({ queryKey: ["recently-deleted"] });
       const verb = request.action === "delete" ? "deleted" : request.action === "reassign" ? "reassigned" : "updated";
-      const done = `${result.succeeded} ${noun}${result.succeeded === 1 ? "" : "s"} ${verb}`;
+      const done = `${counted(result.succeeded, noun)} ${verb}`;
       if (!result.failed) {
         toast.success(done);
         selection.clear();
@@ -130,6 +134,11 @@ export function useBulkAction(kind: BulkKind, selection: RowSelection, noun: str
     },
     errorTitle: "Bulk action failed",
   });
+  return {
+    isPending: bulk.isPending,
+    mutate: (request: BulkRequest, options?: { onSuccess?: () => void }) =>
+      bulk.mutate({ ...request, ids: [...selection.selected] }, options),
+  };
 }
 
 /** The sticky bar shown while rows are selected. `children` are the page's action controls. */
@@ -148,12 +157,11 @@ export function BulkActionBar({
   return (
     <div
       role="toolbar"
-      aria-label={`Actions for ${count} selected ${noun}s`}
-      className="sticky bottom-4 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 shadow-lg"
+      aria-label={`Actions for the selected ${counted(count, noun)}`}
+      className="sticky bottom-4 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 shadow-lg animate-in fade-in slide-in-from-bottom-4 duration-300"
     >
-      <span className="px-1 text-sm font-medium tabular-nums">
-        {count} {noun}
-        {count === 1 ? "" : "s"} selected
+      <span className="px-1 text-sm font-medium">
+        <Pop value={count} /> {counted(count, noun).replace(/^\d+ /, "")} selected
       </span>
       {children}
       <Button variant="ghost" size="sm" onClick={onClear} aria-label="Clear selection">
@@ -175,7 +183,7 @@ export function BulkDeleteButton({ count, pending, onConfirm }: { count: number;
     <Button
       variant="ghost"
       size="sm"
-      disabled={pending}
+      pending={pending}
       className={cn("gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive", armed && "bg-destructive/10")}
       onClick={() => {
         if (armed) {
@@ -186,7 +194,7 @@ export function BulkDeleteButton({ count, pending, onConfirm }: { count: number;
         }
       }}
     >
-      {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+      {pending ? null : <Trash2 className="h-3.5 w-3.5" />}
       {armed ? `Confirm delete ${count}` : "Delete"}
     </Button>
   );

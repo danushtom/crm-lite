@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@dracara/ui";
+import { Button, Skeleton } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, UserCog } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -193,7 +193,11 @@ export function AgentDrawer({ agent }: { agent: AgentSummary }) {
             />
           </div>
         ) : (
-          <p className="text-xs text-muted-foreground">Loading…</p>
+          <div className="grid grid-cols-3 gap-2" aria-busy aria-label="Loading">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-14 rounded-xl" />
+            ))}
+          </div>
         )}
       </div>
 

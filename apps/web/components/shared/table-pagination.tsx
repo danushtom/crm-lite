@@ -32,8 +32,10 @@ export function TablePagination({
 }) {
   const firstRow = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const lastRow = Math.min(page * pageSize, total);
+  // Nothing to turn: a footer reading "0 of 0" or a single page number only takes up room.
+  if (total <= Math.min(...PAGE_SIZE_OPTIONS)) return null;
   const boxClass =
-    "inline-flex h-8 items-center justify-center rounded-md border border-border/70 bg-white text-foreground disabled:opacity-40 disabled:pointer-events-none dark:bg-card";
+    "inline-flex h-8 items-center justify-center rounded-full border border-border/70 bg-card text-foreground transition duration-150 hover:bg-muted active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-40";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1 pt-2">
@@ -43,7 +45,7 @@ export function TablePagination({
         </span>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button className={cn(boxClass, "gap-1 px-2 text-xs font-medium")}>
+            <button className={cn(boxClass, "gap-1 px-3 text-xs font-medium")}>
               {pageSize} per page
               <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
             </button>
@@ -81,10 +83,10 @@ export function TablePagination({
               aria-current={n === page ? "page" : undefined}
               onClick={() => onPageChange(n)}
               className={cn(
-                "inline-flex h-8 w-8 items-center justify-center rounded-md border text-sm",
+                "inline-flex h-8 min-w-8 items-center justify-center rounded-full border px-2 text-sm tabular-nums transition duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                 n === page
                   ? "border-[#0A1128] bg-[#0A1128] font-semibold text-white"
-                  : "border-border/70 bg-white text-foreground dark:bg-card"
+                  : "border-transparent text-foreground hover:bg-muted"
               )}
             >
               {n}

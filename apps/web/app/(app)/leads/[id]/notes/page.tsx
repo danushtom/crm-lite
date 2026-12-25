@@ -1,84 +1,118 @@
 "use client";
 
-import { Button, Card, CardContent, CardHeader, CardTitle } from "@dracara/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApiMutation } from "@/lib/use-api-mutation";
+import type { LeadIntelligenceRow } from "@dracara/types";
+import { Card, CardContent, Skeleton } from "@dracara/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
+import { Field, TextareaField } from "@/components/shared/entity-drawer";
+import { PageSection } from "@/components/shared/page-section";
+import { SaveBar } from "@/components/shared/save-bar";
+import { Segmented } from "@/components/shared/segmented";
 import { apiFetch } from "@/lib/api";
+import { changedFields } from "@/lib/forms";
+import { useLead } from "@/lib/records";
+import { useApiMutation } from "@/lib/use-api-mutation";
+
+const FIELDS = [
+  ["pain_points", "Pain points", "What hurts today?"],
+  ["budget_hints", "Budget hints", "What did they say about money?"],
+  ["decision_makers", "Decision makers", "Who says yes, and who can say no?"],
+  ["tech_stack", "Tech stack", "What do they run on?"],
+  ["competitors_involved", "Competitors involved", "Who else are they talking to?"],
+  ["objections_raised", "Objections raised", "What made them hesitate?"],
+  ["strategic_notes", "Strategic notes", "Anything else worth knowing"],
+] as const;
+
+const CHANNELS = [
+  { value: "email", label: "Email" },
+  { value: "linkedin", label: "LinkedIn" },
+  { value: "phone", label: "Phone" },
+  { value: "whatsapp", label: "WhatsApp" },
+  { value: "call", label: "Call" },
+];
 
 export default function IntelligencePage() {
   const { id } = useParams<{ id: string }>();
   const qc = useQueryClient();
+  const { data } = useLead(id);
+  const saved = data?.lead_intelligence;
+  /** Only what was typed. Everything else keeps following what the server has. */
+  const [typed, setTyped] = useState<Record<string, string>>({});
 
-  const { data: bundle } = useQuery({
-    queryKey: ["lead", id],
-    queryFn: () =>
-      apiFetch<{ lead: Record<string, unknown>; lead_intelligence: Record<string, unknown> | null }>(`/leads/${id}`),
-  });
-
-  const intel = bundle?.lead_intelligence;
-
-  const fields = [
-    "pain_points",
-    "tech_stack",
-    "budget_hints",
-    "decision_makers",
-    "competitors_involved",
-    "objections_raised",
-    "strategic_notes",
-  ] as const;
-
-  const [form, setForm] = useState<Record<string, string>>({});
+  const before = Object.fromEntries(
+    [...FIELDS.map(([key]) => key), "comm_preference"].map((key) => [
+      key,
+      String(saved?.[key as keyof LeadIntelligenceRow] ?? ""),
+    ])
+  );
+  const values = { ...before, ...typed };
+  const changes = changedFields(before, values);
 
   const save = useApiMutation({
-    errorTitle: "Could not save intelligence",    mutationFn: () => apiFetch(`/leads/${id}/intelligence`, { method: "PATCH", body: JSON.stringify(form) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["lead", id] }),
+    errorTitle: "Could not save the notes",
+    mutationFn: () =>
+      apiFetch(`/leads/${id}/intelligence`, {
+        method: "PATCH",
+        headers: saved ? { "If-Match": `"${saved.version}"` } : undefined,
+        body: JSON.stringify(changes),
+      }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["lead", id] });
+      setTyped({});
+      toast.success("Notes saved");
+    },
   });
 
-  if (!bundle) return <p className="text-sm text-muted-foreground">Loading…</p>;
-
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold tracking-tight">Notes & Intelligence</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Detailed context and internal notes for this lead.</p>
-      </div>
+    <PageSection title="Notes and intelligence" description="What the team knows about this lead.">
       <Card>
-        <CardHeader>
-          <CardTitle>Communication preference</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          {["email", "linkedin", "phone", "whatsapp", "call"].map((p) => (
-            <label key={p} className="flex items-center gap-2 text-sm capitalize">
-              <input
-                type="radio"
-                name="comm"
-                defaultChecked={(intel?.comm_preference as string) === p}
-                onChange={() => setForm((f) => ({ ...f, comm_preference: p }))}
-              />
-              {p}
-            </label>
-          ))}
+        <CardContent className="space-y-6 p-5">
+          {!data ? (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2" aria-busy aria-label="Loading">
+              {FIELDS.map(([key]) => (
+                <div key={key} className="space-y-2">
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-24 w-full rounded-lg" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <>
+              <Field label="Prefers to be reached by">
+                <div className="overflow-x-auto pb-1">
+                  <Segmented
+                    label="Prefers to be reached by"
+                    value={values.comm_preference}
+                    segments={CHANNELS}
+                    onChange={(channel) => setTyped((t) => ({ ...t, comm_preference: channel }))}
+                  />
+                </div>
+              </Field>
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                {FIELDS.map(([key, label, placeholder]) => (
+                  <TextareaField
+                    key={key}
+                    id={`intelligence-${key}`}
+                    label={label}
+                    placeholder={placeholder}
+                    rows={4}
+                    value={values[key]}
+                    onChange={(text) => setTyped((t) => ({ ...t, [key]: text }))}
+                  />
+                ))}
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        {fields.map((key) => (
-          <div key={key} className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{key.replace(/_/g, " ")}</label>
-            <textarea
-              className="min-h-[96px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
-              defaultValue={String(intel?.[key] ?? "")}
-              onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
-            />
-          </div>
-        ))}
-      </div>
-      <Button onClick={() => save.mutate()} disabled={save.isPending}>
-        Save intelligence
-      </Button>
-      {save.isError ? <p className="text-sm text-destructive">{(save.error as Error).message}</p> : null}
-    </div>
+      <SaveBar
+        dirty={Object.keys(changes).length > 0}
+        pending={save.isPending}
+        onSave={() => save.mutate()}
+        onDiscard={() => setTyped({})}
+      />
+    </PageSection>
   );
 }

@@ -68,7 +68,7 @@ export function AgentCallLog({ agentId }: { agentId: string }) {
                     </p>
                   </div>
                   <Badge
-                    className={cn("h-5 shrink-0 rounded-md px-2 text-[10px] font-semibold", CALL_STATUS_TONE[call.status])}
+                    className={cn("h-5 shrink-0 px-2 text-[10px] font-semibold", CALL_STATUS_TONE[call.status])}
                   >
                     {CALL_STATUS_LABEL[call.status] ?? call.status}
                   </Badge>

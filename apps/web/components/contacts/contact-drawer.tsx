@@ -1,15 +1,17 @@
 "use client";
 
-import type { CompanyRow, ContactRow } from "@dracara/types";
+import type { ContactRow } from "@dracara/types";
 import { Button } from "@dracara/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2, UserPlus } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Pencil, Plus, UserPlus } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { apiFetch, apiListAll } from "@/lib/api";
-import { LEAD_SOURCE_OPTIONS, compactPayload } from "@/lib/forms";
+import { apiFetch } from "@/lib/api";
+import { LEAD_SOURCE_OPTIONS, changedFields, compactPayload } from "@/lib/forms";
+import { useAllCompanies } from "@/lib/queries";
 import { useApiMutation } from "@/lib/use-api-mutation";
-import { EntityDrawer, SelectField, TextField } from "@/components/shared/entity-drawer";
+import { DrawerDelete, EntityDrawer, SearchField, SelectField, TextField } from "@/components/shared/entity-drawer";
 
 const EMPTY = {
   full_name: "",
@@ -58,35 +60,33 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
   const set = <K extends keyof Form>(key: K, value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
 
-  const { data: companies = [] } = useQuery({
-    queryKey: ["companies", "contact-drawer"],
-    queryFn: () => apiListAll<CompanyRow>("/companies"),
-    enabled: open,
-  });
+  const { data: companies = [] } = useAllCompanies(open);
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["contacts"] });
     qc.invalidateQueries({ queryKey: ["leads"] });
   };
 
+  const router = useRouter();
+  const pathname = usePathname();
+
   const save = useApiMutation({
     errorTitle: editing ? "Could not save contact" : "Could not create contact",
     mutationFn: () => {
-      const payload = compactPayload(form);
       if (!editing) {
         return apiFetch<ContactRow>("/contacts", {
           method: "POST",
-          body: JSON.stringify(payload),
+          body: JSON.stringify(compactPayload(form)),
         });
       }
       // company_id is fixed once a contact exists; moving someone between companies would
       // silently rewrite which leads can see them.
-      const { company_id: _ignored, ...editable } = payload;
+      const { company_id: _ignored, ...editable } = changedFields(toForm(contact!), form);
       // Only sent when actually toggled -- otherwise an unrelated edit (e.g. a role change)
       // would re-stamp the consent timestamp/recorder every time, implying re-consent that
       // never happened.
       if (aiCallConsent !== (contact!.ai_call_consent ?? false)) {
-        (editable as Record<string, unknown>).ai_call_consent = aiCallConsent;
+        editable.ai_call_consent = aiCallConsent;
       }
       return apiFetch<ContactRow>(`/contacts/${contact!.id}`, {
         method: "PATCH",
@@ -114,6 +114,8 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
     onSuccess: () => {
       invalidate();
       toast.success("Contact deleted", { description: "Restore it from Settings → Recently deleted." });
+      // Its own page has nothing left to show.
+      if (pathname.includes(contact!.id)) router.push("/contacts");
       setOpen(false);
     },
   });
@@ -126,10 +128,11 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
   ) : (
     <Button
       size="sm"
-      className="h-8 gap-1.5 rounded-md bg-[#0A1128] px-3 text-xs font-semibold text-white hover:bg-[#1a2a53]"
+      variant="navy"
+      className="font-semibold"
     >
       <Plus className="h-3.5 w-3.5" />
-      Add Contact
+      Add contact
     </Button>
   );
 
@@ -152,16 +155,7 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
       onSubmit={() => save.mutate()}
       destructiveAction={
         editing ? (
-          <Button
-            type="button"
-            variant="ghost"
-            className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate()}
-          >
-            <Trash2 className="h-4 w-4" />
-            Delete
-          </Button>
+          <DrawerDelete pending={remove.isPending} onConfirm={() => remove.mutate()} />
         ) : undefined
       }
     >
@@ -174,14 +168,15 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
         onChange={(v) => set("full_name", v)}
       />
 
-      <SelectField
+      <SearchField
         id="contact-company"
         label="Company"
         required
-        placeholder="Select a company"
+        placeholder="Find a company"
+        empty="No company with that name. Add it under Companies first."
         value={form.company_id}
         onChange={(v) => set("company_id", v)}
-        options={companies.map((c) => ({ value: c.id, label: c.name }))}
+        options={companies.map((c) => ({ value: c.id, label: c.name, hint: c.industry }))}
         disabled={editing}
         hint={editing ? "A contact stays with the company they were created against." : undefined}
       />

@@ -5,12 +5,15 @@ import {
   CardContent,
   Skeleton,
   cn,
+  stagger,
   tableBodyRow,
   tableCell,
   tableHeadRow,
 } from "@dracara/ui";
-import { ChevronsUpDown } from "lucide-react";
 import type { ReactNode } from "react";
+import { RowCheckbox, SelectPageCheckbox, type RowSelection } from "@/components/shared/bulk-actions";
+import { SortHeader } from "@/components/shared/sort-header";
+import { ErrorState } from "@/components/shared/states";
 import type { SortDirection } from "@/lib/use-table-controls";
 
 export type Column<Row, Key extends string = string> = {
@@ -28,6 +31,8 @@ export type Column<Row, Key extends string = string> = {
   className?: string;
   /** Skeleton width while loading, e.g. "w-32". */
   skeletonWidth?: string;
+  /** What stands in for a cell while loading, where a line of text would not look like it. */
+  skeleton?: ReactNode;
 };
 
 /**
@@ -43,10 +48,14 @@ export function DataTable<Row extends { id: string }, Key extends string = strin
   columns,
   isLoading,
   error,
+  onRetry,
   emptyMessage = "Nothing here yet.",
   sortKey,
   sortDirection,
   onSort,
+  selection,
+  selectionNoun = "rows",
+  rowLabel,
   minWidth = "min-w-[920px]",
   skeletonRows = 5,
 }: {
@@ -54,35 +63,67 @@ export function DataTable<Row extends { id: string }, Key extends string = strin
   columns: Column<Row, Key>[];
   isLoading?: boolean;
   error?: Error | null;
-  emptyMessage?: string;
+  onRetry?: () => void;
+  /** Text, or an `EmptyState` with something to do. */
+  emptyMessage?: ReactNode;
   sortKey?: Key;
   sortDirection?: SortDirection;
   onSort?: (key: Key) => void;
+  /** Adds a column of checkboxes. */
+  selection?: RowSelection;
+  selectionNoun?: string;
+  /** Names a row for its checkbox. */
+  rowLabel?: (row: Row) => string;
   minWidth?: string;
   skeletonRows?: number;
 }) {
+  const head = (
+    <thead>
+      <tr className={tableHeadRow}>
+        {selection ? (
+          <th className="w-8 py-2.5">
+            <SelectPageCheckbox selection={selection} pageIds={rows.map((r) => r.id)} label={selectionNoun} />
+          </th>
+        ) : null}
+        {columns.map((col) => {
+          const key = col.sortKey;
+          if (!key || !onSort) {
+            return (
+              <th key={col.key} className={tableCell}>
+                {col.header}
+              </th>
+            );
+          }
+          return (
+            <SortHeader key={col.key} active={sortKey === key} direction={sortDirection} onSort={() => onSort(key)}>
+              {col.header}
+            </SortHeader>
+          );
+        })}
+      </tr>
+    </thead>
+  );
+
   return (
     <Card>
-      <CardContent className="overflow-x-auto px-3 py-2">
+      {/* "relative" keeps the hidden texts for screen readers inside; without it they made the whole page wider on a phone. */}
+      <CardContent className="relative overflow-x-auto px-3 py-2">
         {error ? (
-          <p className="py-4 text-sm text-destructive">{error.message}</p>
+          <ErrorState error={error} onRetry={onRetry} what="this list" />
         ) : isLoading ? (
-          <table className={cn("w-full border-collapse text-sm", minWidth)}>
-            <thead>
-              <tr className={tableHeadRow}>
-                {columns.map((col) => (
-                  <th key={col.key} className={tableCell}>
-                    {col.header}
-                  </th>
-                ))}
-              </tr>
-            </thead>
+          <table className={cn("w-full border-collapse text-sm", minWidth)} aria-busy>
+            {head}
             <tbody>
               {Array.from({ length: skeletonRows }).map((_, i) => (
-                <tr key={i} className="border-b border-border/50">
+                <tr key={i} className="border-b border-border/50 last:border-b-0">
+                  {selection ? (
+                    <td className="w-8 py-2.5">
+                      <Skeleton className="h-3.5 w-3.5 rounded" />
+                    </td>
+                  ) : null}
                   {columns.map((col) => (
                     <td key={col.key} className={tableCell}>
-                      <Skeleton className={cn("h-4", col.skeletonWidth ?? "w-24")} />
+                      {col.skeleton ?? <Skeleton className={cn("h-4", col.skeletonWidth ?? "w-24")} />}
                     </td>
                   ))}
                 </tr>
@@ -90,46 +131,26 @@ export function DataTable<Row extends { id: string }, Key extends string = strin
             </tbody>
           </table>
         ) : rows.length === 0 ? (
-          <p className="py-4 text-sm text-muted-foreground">{emptyMessage}</p>
+          typeof emptyMessage === "string" ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">{emptyMessage}</p>
+          ) : (
+            emptyMessage
+          )
         ) : (
           <table className={cn("w-full border-collapse text-sm", minWidth)}>
-            <thead>
-              <tr className={tableHeadRow}>
-                {columns.map((col) => {
-                  const columnSortKey = col.sortKey;
-                  const isSortable = Boolean(columnSortKey && onSort);
-                  const isActive = isSortable && sortKey === columnSortKey;
-                  return (
-                    <th
-                      key={col.key}
-                      className={cn(tableCell, isSortable && "cursor-pointer hover:text-foreground")}
-                      onClick={
-                        isSortable && columnSortKey ? () => onSort?.(columnSortKey) : undefined
-                      }
-                      aria-sort={
-                        isActive ? (sortDirection === "asc" ? "ascending" : "descending") : undefined
-                      }
-                    >
-                      <div className="inline-flex items-center gap-1.5">
-                        {col.header}
-                        {isSortable ? (
-                          <ChevronsUpDown
-                            className={cn("h-3 w-3", isActive && "text-foreground")}
-                          />
-                        ) : null}
-                      </div>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
+            {head}
             <tbody>
               {rows.map((row, index) => (
                 <tr
                   key={row.id}
-                  className={tableBodyRow}
-                  style={{ animationDelay: `${index * 50}ms` }}
+                  className={cn(tableBodyRow, selection?.isSelected(row.id) && "bg-accent/40 hover:bg-accent/60")}
+                  style={stagger(index)}
                 >
+                  {selection ? (
+                    <td className="w-8 py-2.5">
+                      <RowCheckbox selection={selection} id={row.id} label={rowLabel?.(row) ?? "row"} />
+                    </td>
+                  ) : null}
                   {columns.map((col) => (
                     <td key={col.key} className={cn(tableCell, col.className)}>
                       {col.cell(row)}

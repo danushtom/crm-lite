@@ -11,20 +11,20 @@ import {
   Input,
   Skeleton,
   fieldLabel,
-  primaryButton,
 } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarCheck, CircleAlert, Link2, Loader2, Unlink } from "lucide-react";
+import { CalendarCheck, CircleAlert, Link2, Unlink } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, apiFetch } from "@/lib/api";
-import { selectClass } from "@/components/shared/entity-drawer";
+import { SearchSelect } from "@/components/shared/search-select";
+import { ErrorState } from "@/components/shared/states";
 import { CaptureKeysCard } from "@/components/settings/capture-keys-card";
 import { BillingSummaryCard } from "@/components/billing/billing-summary-card";
 import { TwoFactorCard } from "@/components/settings/two-factor-card";
 import { useApiMutation } from "@/lib/use-api-mutation";
-import { browserTimezone, timezoneLabel, timezoneOptions } from "@/lib/timezones";
+import { browserTimezone, sameTimezone, timezoneLabel, timezoneOptions } from "@/lib/timezones";
 
 type Me = {
   id: string;
@@ -46,7 +46,7 @@ type Organization = {
 export default function SettingsPage() {
   const qc = useQueryClient();
 
-  const { data: me, isLoading } = useQuery({
+  const { data: me, error, refetch } = useQuery({
     queryKey: ["me"],
     queryFn: () => apiFetch<Me>("/auth/me"),
   });
@@ -102,11 +102,13 @@ export default function SettingsPage() {
   const dirty = Boolean(me) && (fullName !== (me?.full_name ?? "") || timezone !== me?.timezone);
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         Your profile, your workspace, and connected services.
       </p>
 
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+      <div className="space-y-4">
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Profile</CardTitle>
@@ -116,14 +118,16 @@ export default function SettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {isLoading ? (
-            <div className="grid gap-4 sm:grid-cols-2">
+          {error && !me ? (
+            <ErrorState error={error} what="your profile" onRetry={() => void refetch()} className="py-4" />
+          ) : !me ? (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Skeleton className="h-16 w-full" />
               <Skeleton className="h-16 w-full" />
             </div>
           ) : (
             <>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <label htmlFor="me-name" className={fieldLabel}>
                     Full name
@@ -139,18 +143,13 @@ export default function SettingsPage() {
                   <label htmlFor="me-tz" className={fieldLabel}>
                     Timezone
                   </label>
-                  <select
+                  <SearchSelect
                     id="me-tz"
-                    className={selectClass}
                     value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
-                  >
-                    {timezoneOptions(me?.timezone).map((t) => (
-                      <option key={t} value={t}>
-                        {timezoneLabel(t)}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setTimezone}
+                    options={timezoneOptions(me?.timezone).map((t) => ({ value: t, label: timezoneLabel(t) }))}
+                    placeholder="Find a city"
+                  />
                   <BrowserTimezoneHint current={timezone} onUse={setTimezone} />
                 </div>
               </div>
@@ -160,18 +159,13 @@ export default function SettingsPage() {
                   Signed in as {me?.email} · <span className="capitalize">{me?.role}</span>
                 </p>
                 <Button
-                  className={primaryButton}
-                  disabled={!dirty || saveProfile.isPending}
+                  variant="navy"
+                  size="sm"
+                  pending={saveProfile.isPending}
+                  disabled={!dirty}
                   onClick={() => saveProfile.mutate()}
                 >
-                  {saveProfile.isPending ? (
-                    <>
-                      <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-                      Saving…
-                    </>
-                  ) : (
-                    "Save changes"
-                  )}
+                  Save changes
                 </Button>
               </div>
             </>
@@ -197,6 +191,9 @@ export default function SettingsPage() {
         </CardHeader>
       </Card>
 
+      </div>
+
+      <div className="space-y-4">
       <CaptureKeysCard />
 
       <Card>
@@ -221,23 +218,13 @@ export default function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           {me?.calendar_connected ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-2"
-              disabled={disconnect.isPending}
-              onClick={() => disconnect.mutate()}
-            >
-              <Unlink className="h-4 w-4" />
+            <Button variant="outline" size="sm" pending={disconnect.isPending} onClick={() => disconnect.mutate()}>
+              {disconnect.isPending ? null : <Unlink className="h-3.5 w-3.5" />}
               Disconnect
             </Button>
           ) : (
-            <Button
-              className={primaryButton}
-              disabled={connect.isPending}
-              onClick={() => connect.mutate()}
-            >
-              <Link2 className="h-3.5 w-3.5" />
+            <Button variant="navy" size="sm" pending={connect.isPending} onClick={() => connect.mutate()}>
+              {connect.isPending ? null : <Link2 className="h-3.5 w-3.5" />}
               {connect.isPending ? "Opening Google…" : "Connect Google Calendar"}
             </Button>
           )}
@@ -254,6 +241,8 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+      </div>
+      </div>
     </div>
   );
 }
@@ -270,10 +259,9 @@ function WorkspaceCard() {
   const qc = useQueryClient();
   const [name, setName] = useState("");
 
-  const { data: org, isLoading, error } = useQuery({
+  const { data: org, isLoading, error, refetch } = useQuery({
     queryKey: ["organization"],
     queryFn: () => apiFetch<Organization>("/organizations/me"),
-    retry: false,
   });
 
   useEffect(() => {
@@ -289,6 +277,8 @@ function WorkspaceCard() {
       }),
     onSuccess: (saved) => {
       qc.invalidateQueries({ queryKey: ["organization"] });
+      // The menu shows the name as well.
+      qc.invalidateQueries({ queryKey: ["me"] });
       toast.success("Workspace renamed", { description: saved.name });
     },
   });
@@ -308,7 +298,7 @@ function WorkspaceCard() {
         {isLoading ? (
           <Skeleton className="h-16 w-full max-w-sm" />
         ) : error ? (
-          <p className="text-sm text-destructive">{(error as Error).message}</p>
+          <ErrorState error={error} what="the workspace" onRetry={() => void refetch()} className="py-4" />
         ) : (
           <>
             <div className="max-w-sm space-y-2">
@@ -323,12 +313,8 @@ function WorkspaceCard() {
               />
             </div>
             <div className="flex justify-end border-t border-border/50 pt-4">
-              <Button
-                className={primaryButton}
-                disabled={!dirty || save.isPending}
-                onClick={() => save.mutate()}
-              >
-                {save.isPending ? "Saving…" : "Save changes"}
+              <Button variant="navy" size="sm" pending={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>
+                Save changes
               </Button>
             </div>
           </>
@@ -342,7 +328,7 @@ function WorkspaceCard() {
 function BrowserTimezoneHint({ current, onUse }: { current: string; onUse: (zone: string) => void }) {
   const [detected, setDetected] = useState<string | undefined>();
   useEffect(() => setDetected(browserTimezone()), []);
-  if (!detected || detected === current) return null;
+  if (!detected || sameTimezone(detected, current)) return null;
   return (
     <button
       type="button"

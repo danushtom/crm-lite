@@ -1,6 +1,6 @@
 "use client";
 
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Skeleton } from "@dracara/ui";
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, ConfirmDialog, Input, Skeleton } from "@dracara/ui";
 import { ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ export function TwoFactorCard() {
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -109,11 +110,22 @@ export function TwoFactorCard() {
         {loading ? (
           <Skeleton className="h-9 w-40" />
         ) : verifiedId ? (
-          <Button variant="outline" onClick={disable} disabled={busy}>
-            Turn off
-          </Button>
+          <>
+            <Button variant="outline" size="sm" onClick={() => setAsking(true)}>
+              Turn off
+            </Button>
+            <ConfirmDialog
+              open={asking}
+              onOpenChange={setAsking}
+              title="Turn off two-factor authentication?"
+              description="Your password alone is then enough to get into your account."
+              action="Turn off"
+              pending={busy}
+              onConfirm={() => void disable().then(() => setAsking(false))}
+            />
+          </>
         ) : enrollment ? (
-          <form onSubmit={confirm} className="grid gap-4 sm:grid-cols-[auto,1fr] sm:items-start">
+          <form onSubmit={confirm} className="grid grid-cols-1 gap-4 sm:grid-cols-[auto,1fr] sm:items-start">
             {/* Supabase returns the QR code as an SVG data URL. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={enrollment.qrCode} alt="QR code to add this account to your authenticator app" className="h-40 w-40 rounded-lg border border-border bg-white p-2" />
@@ -137,7 +149,7 @@ export function TwoFactorCard() {
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                 />
-                <Button type="submit" disabled={busy}>
+                <Button type="submit" pending={busy}>
                   Turn on
                 </Button>
                 <Button type="button" variant="ghost" onClick={() => setEnrollment(null)} disabled={busy}>
@@ -147,7 +159,7 @@ export function TwoFactorCard() {
             </div>
           </form>
         ) : (
-          <Button onClick={start} disabled={busy}>
+          <Button variant="navy" size="sm" onClick={start} pending={busy}>
             Set up two-factor authentication
           </Button>
         )}

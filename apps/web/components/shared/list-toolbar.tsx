@@ -1,9 +1,10 @@
 "use client";
 
-import { Input, cn } from "@dracara/ui";
+import { Input } from "@dracara/ui";
 import { LayoutGrid, List, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Segmented } from "@/components/shared/segmented";
+import { useView } from "@/lib/use-url-state";
 
 /**
  * Search box with a clear affordance. Split out so Contacts, Companies and Leads share one
@@ -22,77 +23,45 @@ export function ToolbarSearch({
 }) {
   return (
     <div className="relative">
-      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
       <Input
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onChange("");
+        }}
         placeholder={placeholder}
         aria-label={label}
-        className="h-8 w-full rounded-md border-border/70 pl-8 pr-8 text-xs sm:w-64"
+        className="h-8 w-full rounded-full border-border/70 bg-card pl-8 pr-8 text-xs sm:w-64"
       />
       {value ? (
         <button
           type="button"
           aria-label="Clear search"
           onClick={() => onChange("")}
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+          className="absolute right-1.5 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded-full text-muted-foreground transition-colors animate-in fade-in zoom-in-50 hover:bg-muted hover:text-foreground"
         >
-          <X className="h-3.5 w-3.5" />
+          <X className="h-3 w-3" />
         </button>
       ) : null}
     </div>
   );
 }
 
-export type ViewOption = { value: string; label: string; icon: ReactNode };
+export type ListView = "list" | "gallery";
 
-const DEFAULT_VIEWS: ViewOption[] = [
-  { value: "list", label: "List", icon: <List className="h-3.5 w-3.5" /> },
-  { value: "gallery", label: "Gallery", icon: <LayoutGrid className="h-3.5 w-3.5" /> },
-];
+const LIST_VIEWS = [
+  { value: "list", label: "List", icon: List },
+  { value: "gallery", label: "Gallery", icon: LayoutGrid },
+] as const;
 
-/**
- * The List/Gallery segmented control. View mode lives in `?view=` so it survives a refresh and
- * is shareable, which is how the Contacts page already did it.
- */
-export function ViewSwitcher({
-  current,
-  options = DEFAULT_VIEWS,
-}: {
-  current: string;
-  options?: ViewOption[];
-}) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-
-  const select = (value: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("view", value);
-    router.push(`${pathname}?${params.toString()}`);
+/** List or gallery, kept in `?view=` so it survives a refresh and can be shared. */
+export function useListView() {
+  const [view, setView] = useView<ListView>(["list", "gallery"], "list");
+  return {
+    view,
+    switcher: <Segmented label="View" value={view} segments={[...LIST_VIEWS]} onChange={setView} />,
   };
-
-  return (
-    <div className="inline-flex h-8 items-center rounded-md border border-border/70 bg-card p-0.5">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          onClick={() => select(option.value)}
-          aria-pressed={current === option.value}
-          className={cn(
-            "inline-flex h-6 items-center gap-1 rounded px-2 text-xs transition-colors",
-            current === option.value
-              ? "bg-muted/80 font-semibold text-foreground"
-              : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          {option.icon}
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 /** Toolbar row: filters/search on the left, view switcher and primary action on the right. */
@@ -100,7 +69,7 @@ export function ListToolbar({ left, right }: { left?: ReactNode; right?: ReactNo
   return (
     <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
       <div className="flex flex-wrap items-center gap-2">{left}</div>
-      <div className="flex items-center gap-2">{right}</div>
+      <div className="flex flex-wrap items-center gap-2">{right}</div>
     </div>
   );
 }

@@ -41,12 +41,12 @@ export function CallDetailDrawer({ callId, trigger }: { callId: string; trigger:
       <SheetTrigger asChild>{trigger}</SheetTrigger>
       <SheetContent
         side="right"
-        className="flex w-[400px] flex-col overflow-y-auto border-l border-border/60 sm:w-[600px]"
+        className="flex w-full flex-col overflow-y-auto border-l border-border/60 sm:max-w-[600px]"
       >
         <SheetHeader className="border-b border-border/50 pb-4">
           <SheetTitle className="text-xl">Call detail</SheetTitle>
           <SheetDescription>
-            {call ? `${call.from_number} → ${call.to_number}` : "Loading the transcript…"}
+            {call ? `${call.from_number} → ${call.to_number}` : error ? "" : "One moment…"}
           </SheetDescription>
         </SheetHeader>
 
@@ -64,7 +64,7 @@ export function CallDetailDrawer({ callId, trigger }: { callId: string; trigger:
               <Detail label="Status">
                 <Badge
                   className={cn(
-                    "h-5 rounded-md px-2 text-[10px] font-semibold",
+                    "h-5 px-2 text-[10px] font-semibold",
                     CALL_STATUS_TONE[call.status]
                   )}
                 >

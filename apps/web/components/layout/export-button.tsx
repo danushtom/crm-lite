@@ -3,7 +3,7 @@
 import type { CompanyRow, ContactRow, LeadWithOpportunities } from "@dracara/types";
 import { Button } from "@dracara/ui";
 import { useMutation } from "@tanstack/react-query";
-import { Download, Loader2 } from "lucide-react";
+import { Download } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { toast } from "sonner";
 import { apiListAll } from "@/lib/api";
@@ -134,19 +134,16 @@ export function ExportButton() {
       toast.error("Could not export", { description: describeError(error) }),
   });
 
+  if (!exporter) return null;
   return (
     <Button
       size="sm"
-      className="h-9 gap-1 rounded-lg bg-[#0A1128] px-3 text-white hover:bg-[#151f3d] disabled:opacity-50"
-      disabled={!exporter || run.isPending}
-      title={exporter ? `Export all ${exporter.label} as CSV` : "This page has nothing to export"}
+      variant="outline"
+      pending={run.isPending}
+      title={`Export all ${exporter.label} as CSV`}
       onClick={() => run.mutate()}
     >
-      {run.isPending ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : (
-        <Download className="h-3.5 w-3.5" />
-      )}
+      {run.isPending ? null : <Download className="h-3.5 w-3.5" />}
       Export
     </Button>
   );

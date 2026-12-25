@@ -1,72 +1,79 @@
 "use client";
 
-import { Button, Card, CardContent, CardHeader, CardTitle } from "@dracara/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApiMutation } from "@/lib/use-api-mutation";
+import { Card, CardContent, Skeleton } from "@dracara/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
+import { TextareaField } from "@/components/shared/entity-drawer";
+import { PageSection } from "@/components/shared/page-section";
+import { SaveBar } from "@/components/shared/save-bar";
 import { apiFetch } from "@/lib/api";
-import { Info, Save } from "lucide-react";
+import { changedFields } from "@/lib/forms";
+import { useOpportunity } from "@/lib/records";
+import { useApiMutation } from "@/lib/use-api-mutation";
+
+const FIELDS = [
+  ["tech_stack", "Tech stack", "Such as Next.js, FastAPI and Postgres", 3],
+  ["architecture_notes", "Architecture notes", "Constraints and decisions", 6],
+  ["requirements_doc", "Requirements", "What has to be built", 10],
+] as const;
 
 export default function OpportunityNotesPage() {
   const { id } = useParams<{ id: string }>();
   const qc = useQueryClient();
+  const { data: opp } = useOpportunity(id);
+  const [typed, setTyped] = useState<Record<string, string>>({});
 
-  const { data: opp, isLoading } = useQuery({
-    queryKey: ["opportunity", id],
-    queryFn: () => apiFetch<any>(`/opportunities/${id}`),
-  });
-
-  const [form, setForm] = useState<Record<string, string>>({});
+  const before = Object.fromEntries(FIELDS.map(([key]) => [key, opp?.[key] ?? ""]));
+  const values = { ...before, ...typed };
+  const changes = changedFields(before, values);
 
   const save = useApiMutation({
-    errorTitle: "Could not save changes",    mutationFn: () => apiFetch(`/opportunities/${id}`, { method: "PATCH", body: JSON.stringify(form) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["opportunity", id] }),
+    errorTitle: "Could not save the notes",
+    mutationFn: () =>
+      apiFetch(`/opportunities/${id}`, {
+        method: "PATCH",
+        headers: { "If-Match": `"${opp!.version}"` },
+        body: JSON.stringify(changes),
+      }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["opportunity", id] });
+      setTyped({});
+      toast.success("Notes saved");
+    },
   });
 
-  if (isLoading || !opp) return <p className="text-sm text-muted-foreground animate-pulse">Loading notes…</p>;
-
-  const technicalFields = [
-    { key: "tech_stack", label: "Tech Stack", placeholder: "e.g. Next.js, FastAPI, Postgres" },
-    { key: "architecture_notes", label: "Architecture Notes", placeholder: "e.g. Serverless, Microservices, Event-driven" },
-    { key: "requirements_doc", label: "Requirements Document", placeholder: "Paste or link requirements summary here..." },
-  ] as const;
-
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-semibold tracking-tight">Technical & Strategic Notes</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Deep context for the solution design and delivery transition.</p>
-      </div>
-
-      <div className="grid gap-6">
-        {technicalFields.map((field) => (
-          <div key={field.key} className="space-y-2">
-            <label className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">{field.label}</label>
-            <textarea
-              className="min-h-[120px] w-full rounded-xl border border-border/70 bg-card p-4 text-sm shadow-sm transition-all focus:border-[#0B7FB3] focus:ring-2 focus:ring-[#0B7FB3]/20"
-              defaultValue={String(opp[field.key] ?? "")}
-              placeholder={field.placeholder}
-              onChange={(e) => setForm((f) => ({ ...f, [field.key]: e.target.value }))}
-            />
-          </div>
-        ))}
-      </div>
-
-      <div className="flex items-center justify-between border-t border-border/50 pt-6">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Info className="h-3.5 w-3.5" />
-          Changes are not autosaved in this view.
-        </div>
-        <Button 
-          onClick={() => save.mutate()} 
-          disabled={save.isPending || Object.keys(form).length === 0}
-          className="gap-2 bg-[#0B7FB3] hover:bg-[#096892]"
-        >
-          <Save className="h-4 w-4" />
-          {save.isPending ? "Saving..." : "Save Technical Context"}
-        </Button>
-      </div>
-    </div>
+    <PageSection title="Technical notes" description="What the people who build it need to know.">
+      <Card>
+        <CardContent className="space-y-5 p-5">
+          {opp
+            ? FIELDS.map(([key, label, placeholder, rows]) => (
+                <TextareaField
+                  key={key}
+                  id={`notes-${key}`}
+                  label={label}
+                  placeholder={placeholder}
+                  rows={rows}
+                  value={values[key]}
+                  onChange={(text) => setTyped((t) => ({ ...t, [key]: text }))}
+                />
+              ))
+            : FIELDS.map(([key]) => (
+                <div key={key} className="space-y-2">
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-28 w-full rounded-lg" />
+                </div>
+              ))}
+        </CardContent>
+      </Card>
+      <SaveBar
+        dirty={Object.keys(changes).length > 0}
+        pending={save.isPending}
+        onSave={() => save.mutate()}
+        onDiscard={() => setTyped({})}
+      />
+    </PageSection>
   );
 }

@@ -11,10 +11,11 @@ import {
   SheetTitle,
   SheetTrigger,
   cn,
+  fieldFocus,
 } from "@dracara/ui";
-import { Loader2 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Trash2, type LucideIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { SearchSelect } from "@/components/shared/search-select";
 
 /**
  * Shared chrome for the create/edit side panels.
@@ -24,10 +25,17 @@ import { useState, type ReactNode } from "react";
  * to a resource lives in the form passed as children.
  */
 
-export const selectClass =
-  "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
+export const selectClass = cn(
+  "flex h-9 w-full cursor-pointer rounded-lg border border-input bg-card px-3 py-1 text-sm shadow-sm",
+  fieldFocus
+);
 
-export const labelClass = "text-xs font-bold uppercase tracking-widest text-muted-foreground";
+export const textareaClass = cn(
+  "flex w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm shadow-sm placeholder:text-muted-foreground",
+  fieldFocus
+);
+
+export const labelClass = "text-sm font-medium text-foreground";
 
 export function Field({
   label,
@@ -52,7 +60,7 @@ export function Field({
       </label>
       {children}
       {error ? (
-        <p className="text-xs text-destructive">{error}</p>
+        <p className="text-xs text-destructive animate-in fade-in slide-in-from-top-1 duration-200">{error}</p>
       ) : hint ? (
         <p className="text-xs text-muted-foreground">{hint}</p>
       ) : null}
@@ -119,9 +127,23 @@ export function TextareaField({
         onChange={(e) => onChange(e.target.value)}
         rows={rows}
         aria-invalid={Boolean(error)}
-        className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        className={textareaClass}
         {...rest}
       />
+    </Field>
+  );
+}
+
+/** A `SelectField` to type in, for companies, contacts and whatever else grows. */
+export function SearchField({
+  label,
+  required,
+  hint,
+  ...select
+}: { label: string; required?: boolean; hint?: string } & React.ComponentProps<typeof SearchSelect>) {
+  return (
+    <Field label={label} htmlFor={select.id} required={required} hint={hint}>
+      <SearchSelect {...select} />
     </Field>
   );
 }
@@ -168,6 +190,31 @@ export function SelectField<T extends string>({
   );
 }
 
+/** For the footer of a drawer. The first click asks, the second one deletes. */
+export function DrawerDelete({ pending, onConfirm }: { pending: boolean; onConfirm: () => void }) {
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (!asked) return;
+    const timer = setTimeout(() => setAsked(false), 4000);
+    return () => clearTimeout(timer);
+  }, [asked]);
+  return (
+    <Button
+      type="button"
+      variant={asked ? "destructive" : "ghost"}
+      pending={pending}
+      className={cn(!asked && "text-destructive hover:bg-destructive/10 hover:text-destructive")}
+      onClick={() => {
+        if (asked) onConfirm();
+        setAsked(!asked);
+      }}
+    >
+      {pending ? null : <Trash2 className="h-4 w-4" />}
+      {asked ? "Yes, delete" : "Delete"}
+    </Button>
+  );
+}
+
 export function EntityDrawer({
   trigger,
   title,
@@ -183,7 +230,8 @@ export function EntityDrawer({
   destructiveAction,
   children,
 }: {
-  trigger: ReactNode;
+  /** Leave out when something else opens the drawer, and pass `open` instead. */
+  trigger?: ReactNode;
   title: string;
   description?: string;
   icon: LucideIcon;
@@ -210,10 +258,10 @@ export function EntityDrawer({
 
   return (
     <Sheet open={isOpen} onOpenChange={setOpen}>
-      <SheetTrigger asChild>{trigger}</SheetTrigger>
+      {trigger ? <SheetTrigger asChild>{trigger}</SheetTrigger> : null}
       <SheetContent
         side="right"
-        className="flex w-[400px] flex-col overflow-y-auto border-l border-border/60 sm:w-[540px]"
+        className="flex w-full flex-col overflow-y-auto border-l border-border/60 sm:max-w-[540px]"
       >
         <SheetHeader className="border-b border-border/50 pb-4">
           {/* Brand accent, not the indigo this was built with -- indigo appears nowhere else
@@ -236,7 +284,8 @@ export function EntityDrawer({
 
           <SheetFooter
             className={cn(
-              "border-t border-border/50 pt-6",
+              // Always in reach, however long the form is.
+              "sticky -bottom-6 -mx-6 -mb-6 border-t border-border/50 bg-background/95 px-6 py-4 backdrop-blur",
               destructiveAction && "sm:justify-between"
             )}
           >
@@ -245,19 +294,8 @@ export function EntityDrawer({
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                className="bg-[#0A1128] text-white hover:bg-[#1a2a53]"
-                disabled={!canSubmit || isPending}
-              >
-                {isPending ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    {pendingLabel ?? "Saving…"}
-                  </>
-                ) : (
-                  submitLabel
-                )}
+              <Button type="submit" variant="navy" pending={isPending} disabled={!canSubmit}>
+                {isPending ? (pendingLabel ?? "Saving…") : submitLabel}
               </Button>
             </div>
           </SheetFooter>
