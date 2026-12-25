@@ -312,6 +312,18 @@ def test_follow_up_queues_filter_in_the_database(authed_client, fake_db, test_us
         assert "due_at" in kwargs["params"]
 
 
+def test_a_snoozed_task_stays_in_the_queues(authed_client, fake_db, test_user):
+    """It used to vanish the day after the one it was snoozed to."""
+    fake_db.responses["GET tasks"] = FakeResult([])
+    fake_db.responses["GET users"] = FakeResult([{"id": test_user.sub, "role": "agent",
+                                                  "timezone": "Asia/Kolkata"}])
+
+    authed_client.get(f"{V1}/dashboard/follow-ups")
+
+    overdue, _today, upcoming = [c[2]["params"] for c in fake_db.calls if c[1] == "tasks"]
+    assert overdue["status"] == upcoming["status"] == "in.(pending,snoozed)"
+
+
 def test_follow_up_day_boundaries_use_the_callers_timezone(authed_client, fake_db, test_user):
     """A server in UTC and an agent in IST disagree about "today" for 5.5 hours a day."""
     from datetime import datetime, timezone as dt_timezone

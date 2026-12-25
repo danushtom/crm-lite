@@ -91,13 +91,17 @@ async def get_follow_ups(db: DbDep, user: CurrentUserDep, profile: ProfileDep) -
         )
         return result.rows
 
-    overdue = await query(status="eq.pending", due_at=f"lt.{day_start.isoformat()}")
+    # A snoozed task is still open. Asking only for pending ones meant that it showed on the one
+    # day it was put off to, and was in no queue at all from the day after.
+    still_open = "in.(pending,snoozed)"
+
+    overdue = await query(status=still_open, due_at=f"lt.{day_start.isoformat()}")
     due_today = await query(
         due_at=f"gte.{day_start.isoformat()}",
         **{"and": f"(due_at.lt.{day_end.isoformat()})"},
     )
     upcoming = await query(
-        status="eq.pending",
+        status=still_open,
         due_at=f"gte.{day_end.isoformat()}",
         **{"and": f"(due_at.lt.{horizon.isoformat()})"},
     )
