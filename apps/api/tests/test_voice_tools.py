@@ -56,6 +56,75 @@ async def test_get_lead_context_rejects_a_lead_from_another_org(fake_db: FakeDb)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"outcome": "ended politely", "do_not_call": True},
+        # What assistants send that were set up before there was `do_not_call`.
+        {"outcome": "not_interested"},
+        {"outcome": "Asked us to stop calling"},
+        {"outcome": "do-not-contact"},
+        {"outcome": "Opted out"},
+    ],
+)
+async def test_someone_who_wants_no_more_calls_gets_none(fake_db: FakeDb, arguments: dict):
+    """The agent promises on the phone that they will not be called again. Outbound calls are
+    refused without consent, so taking that back is what keeps the promise."""
+    fake_db.responses["GET calls"] = FakeResult(
+        {"contact_id": "c-1", "direction": "outbound", "from_number": "+1555", "to_number": "+919845000000"}
+    )
+    fake_db.responses["GET contacts"] = FakeResult(
+        [
+            {"id": "c-2", "phone": "+91 98450 00000"},
+            {"id": "c-3", "phone": "+91 98450 00001"},
+            {"id": "c-4", "phone": "ask reception"},
+        ]
+    )
+
+    result = await voice_tools.dispatch(
+        "log_call_outcome", ORG_ID, {"call_id": "call-1", **arguments}, fake_db, voice_agent_id=AGENT_ID
+    )
+
+    assert result == {"logged": True}
+    changed = [c[2] for c in fake_db.calls if c[0] == "PATCH" and c[1] == "contacts"]
+    assert len(changed) == 1
+    assert changed[0]["params"]["organization_id"] == f"eq.{ORG_ID}"
+    # Whoever else is on file with that number is the same person, however it is written.
+    assert changed[0]["params"]["id"] == "in.(c-1,c-2)"
+    assert changed[0]["payload"]["ai_call_consent"] is False
+    assert changed[0]["payload"]["ai_call_opted_out_at"]
+
+
+@pytest.mark.asyncio
+async def test_a_caller_who_wants_no_more_calls_is_found_by_their_number(fake_db: FakeDb):
+    fake_db.responses["GET calls"] = FakeResult(
+        {"contact_id": None, "direction": "inbound", "from_number": "+919845000000", "to_number": "+1555"}
+    )
+    fake_db.responses["GET contacts"] = FakeResult([{"id": "c-7", "phone": "+91 98450 00000"}])
+
+    await voice_tools.dispatch(
+        "log_call_outcome",
+        ORG_ID,
+        {"call_id": "call-1", "outcome": "done", "do_not_call": True},
+        fake_db,
+        voice_agent_id=AGENT_ID,
+    )
+
+    changed = [c[2] for c in fake_db.calls if c[0] == "PATCH" and c[1] == "contacts"]
+    assert [c["params"]["id"] for c in changed] == ["in.(c-7)"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["interested", "callback_requested", "voicemail"])
+async def test_other_outcomes_leave_consent_alone(fake_db: FakeDb, outcome: str):
+    await voice_tools.dispatch(
+        "log_call_outcome", ORG_ID, {"call_id": "call-1", "outcome": outcome}, fake_db, voice_agent_id=AGENT_ID
+    )
+
+    assert not [c for c in fake_db.calls if c[0] == "PATCH" and c[1] == "contacts"]
+
+
+@pytest.mark.asyncio
 async def test_update_deal_stage_rejects_an_opportunity_from_another_org(fake_db: FakeDb):
     fake_db.responses["GET opportunities"] = FakeResult(None)
 

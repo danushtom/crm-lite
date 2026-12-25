@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { apiListAll } from "@/lib/api";
 import { apiFetch } from "@/lib/api";
+import { consentState } from "@/lib/consent";
 import { useApiMutation } from "@/lib/use-api-mutation";
 import { EntityDrawer, SearchField, TextareaField } from "@/components/shared/entity-drawer";
 import type { CallSummary, ContactRow, VoiceAgent } from "@dracara/types";
@@ -39,9 +40,10 @@ export function PlaceCallDrawer({ agent, trigger }: { agent: VoiceAgent; trigger
   });
 
   const callable = useMemo(
-    () => (contacts ?? []).filter((c) => c.ai_call_consent && c.phone),
+    () => (contacts ?? []).filter((c) => consentState(c) === "agreed" && c.phone),
     [contacts]
   );
+  const unproven = (contacts ?? []).filter((c) => consentState(c) === "unproven" && c.phone).length;
 
   const place = useApiMutation({
     errorTitle: "Could not place the call",
@@ -98,8 +100,13 @@ export function PlaceCallDrawer({ agent, trigger }: { agent: VoiceAgent; trigger
         placeholder={callable.length === 0 ? "No contacts have consented yet" : "Select a contact"}
         options={callable.map((c) => ({ value: c.id, label: c.full_name, hint: c.phone }))}
         required
-        hint="Only contacts with a phone number and recorded AI-call consent can be dialled. Record consent on the contact's detail page."
+        hint="Only contacts with a phone number who agreed to AI calls. Note that on the contact, with how they agreed."
       />
+      {unproven > 0 ? (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+          {unproven === 1 ? "One contact is" : `${unproven} contacts are`} missing here, because nobody noted how they agreed.
+        </p>
+      ) : null}
 
       <TextareaField
         id="place-call-note"
@@ -112,7 +119,8 @@ export function PlaceCallDrawer({ agent, trigger }: { agent: VoiceAgent; trigger
       />
 
       <p className="text-xs text-muted-foreground">
-        The recording disclosure always plays first, before anything in the agent&rsquo;s prompt.
+        The agent first says that it is an AI and that the call may be recorded. Calls only go out during the hours in your
+        settings, in the contact&rsquo;s own time zone.
       </p>
     </EntityDrawer>
   );

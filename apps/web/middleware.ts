@@ -4,7 +4,7 @@ import { safeNext } from "@/lib/auth";
 import { needsSecondFactor } from "@/lib/mfa";
 
 /** Reachable without a session. /auth/confirm must be: it is what creates the session. */
-const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/auth/confirm"];
+const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/auth/confirm", "/legal"];
 /** A signed-in user visiting these is sent on to the app instead. */
 const SIGNED_OUT_ONLY = ["/login", "/signup", "/forgot-password"];
 
@@ -62,7 +62,7 @@ export async function middleware(request: NextRequest) {
   // A user with a second factor who has not used it this session goes to the code prompt.
   // The database refuses such a session anyway (20260920010000_enforce_mfa.sql); this turns
   // what would be empty screens into the step they need to take.
-  if (user && !path.startsWith("/login/verify") && !path.startsWith("/auth/")) {
+  if (user && !path.startsWith("/login/verify") && !path.startsWith("/auth/") && !path.startsWith("/legal")) {
     if (await needsSecondFactor(supabase)) {
       const verifyUrl = request.nextUrl.clone();
       verifyUrl.pathname = "/login/verify";

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ActivityType } from "@dracara/types";
+import type { ActivityType, ContactRow } from "@dracara/types";
 import { Badge, Button, Card, CardContent, Skeleton, cn, liftOnHover } from "@dracara/ui";
 import {
   ArrowRight,
@@ -33,12 +33,20 @@ import { BackLink, Facts, Meta, RecordHero, RecordHeroSkeleton, ScoreBadge, Sect
 import { EmptyState, ErrorState } from "@/components/shared/states";
 import { TabBar, type Tab } from "@/components/shared/tab-bar";
 import { QuickReminderDrawer } from "@/components/tasks/quick-reminder-drawer";
+import { consentSourceLabel, consentState } from "@/lib/consent";
 import { count, externalHref, formatDate, parseDate } from "@/lib/format";
 import { leadCurrency, leadScore, leadStage, leadValue } from "@/lib/leads";
 import { addTo, formatMoney, formatTotals, type CurrencyTotals } from "@/lib/money";
 import { useAllLeads } from "@/lib/queries";
 import { useActivities, useCompany, useContact, useLeadTasks } from "@/lib/records";
 import { stageBadge, labelOf } from "@/lib/stages";
+
+const CONSENT_TEXT: Record<ReturnType<typeof consentState>, (c: ContactRow) => string> = {
+  agreed: (c) => `Agreed ${c.ai_call_consent_at ? `on ${formatDate(c.ai_call_consent_at)}` : ""}: ${consentSourceLabel(c.ai_call_consent_source)}${c.ai_call_consent_note ? `, ${c.ai_call_consent_note}` : ""}`,
+  unproven: () => "Agreed, but nobody noted how. Not called until you add it.",
+  refused: (c) => `Asked on ${formatDate(c.ai_call_opted_out_at!)} not to be called again`,
+  none: () => "Not agreed",
+};
 
 type ContactTab = "overview" | "notes" | "conversations" | "timeline" | "reminders";
 
@@ -259,6 +267,7 @@ export default function ContactDetailsPage() {
                       ["Phone", contact.phone],
                       ["Role", contact.role],
                       ["Source", contact.source ? labelOf(contact.source) : null],
+                      ["AI calls", CONSENT_TEXT[consentState(contact)](contact)],
                       ["In the CRM since", formatDate(contact.created_at)],
                     ]}
                   />

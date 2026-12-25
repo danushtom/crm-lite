@@ -3,8 +3,12 @@
 import { Button, Input } from "@dracara/ui";
 import { AuthLink, AuthShell, Field, MissingEnvNotice, authButtonClass } from "@/components/auth/auth-shell";
 import { MIN_PASSWORD_LENGTH, confirmUrl, hasSupabaseEnv } from "@/lib/auth";
+import { AgreeBox } from "@/components/legal/agree-box";
+import { ErrorState } from "@/components/shared/states";
+import { legalQuery } from "@/lib/legal";
 import { createClient } from "@/lib/supabase/client";
 import { browserTimezone } from "@/lib/timezones";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -23,6 +27,8 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [agreed, setAgreed] = useState(false);
+  const legal = useQuery(legalQuery);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -43,6 +49,8 @@ export default function SignupPage() {
             organization_name: organizationName.trim(),
             // Validated server-side in handle_new_user(); an unknown zone falls back.
             timezone: browserTimezone(),
+            // Stored with the time by handle_new_user(). The app asks again if it is missing.
+            agreed_terms: agreed ? legal.data?.version : undefined,
           },
           emailRedirectTo: confirmUrl("/dashboard"),
         },
@@ -97,6 +105,13 @@ export default function SignupPage() {
     >
       {!hasSupabaseEnv() ? (
         <MissingEnvNotice />
+      ) : legal.error && !legal.data ? (
+        // Nobody should sign up to terms they could not see.
+        <ErrorState error={legal.error} what="the terms" onRetry={() => void legal.refetch()} className="py-4" />
+      ) : legal.data && !legal.data.signup_open ? (
+        <p className="text-sm text-muted-foreground">
+          Sign-up is not open yet. Whoever runs this service still has to publish the terms.
+        </p>
       ) : (
         <form onSubmit={onSubmit} className="space-y-4">
           <Field id="full_name" label="Your name">
@@ -143,7 +158,8 @@ export default function SignupPage() {
               {error}
             </p>
           ) : null}
-          <Button type="submit" className={authButtonClass} pending={loading}>
+          {legal.data?.published ? <AgreeBox checked={agreed} onChange={setAgreed} /> : null}
+          <Button type="submit" className={authButtonClass} pending={loading} disabled={legal.isPending}>
             {loading ? "Creating your workspace…" : "Create workspace"}
           </Button>
           <p className="text-center text-xs text-muted-foreground">

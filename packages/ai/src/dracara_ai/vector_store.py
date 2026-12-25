@@ -265,6 +265,23 @@ async def delete_document(*, organization_id: str, document_id: str) -> None:
         ) from exc
 
 
+async def delete_organization(*, organization_id: str) -> None:
+    """Remove everything an organization ever indexed, when its workspace is deleted."""
+    client = get_qdrant_client()
+    try:
+        if not await client.collection_exists(ai_settings.qdrant_collection):
+            return
+        await client.delete(
+            collection_name=ai_settings.qdrant_collection,
+            points_selector=models.FilterSelector(
+                filter=_tenant_filter(organization_id=organization_id)
+            ),
+            wait=True,
+        )
+    except Exception as exc:
+        raise AiUpstreamError(f"Could not clear the organization's knowledge base: {exc}") from exc
+
+
 async def delete_agent_documents(*, organization_id: str, voice_agent_id: str) -> None:
     """Remove every chunk belonging to one agent.
 

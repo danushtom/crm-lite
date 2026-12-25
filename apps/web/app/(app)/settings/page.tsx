@@ -22,6 +22,8 @@ import { SearchSelect } from "@/components/shared/search-select";
 import { ErrorState } from "@/components/shared/states";
 import { CaptureKeysCard } from "@/components/settings/capture-keys-card";
 import { BillingSummaryCard } from "@/components/billing/billing-summary-card";
+import { CallRulesCard } from "@/components/settings/call-rules-card";
+import { WorkspaceDataCard, YourDataCard } from "@/components/settings/your-data-card";
 import { TwoFactorCard } from "@/components/settings/two-factor-card";
 import { useApiMutation } from "@/lib/use-api-mutation";
 import { browserTimezone, sameTimezone, timezoneLabel, timezoneOptions } from "@/lib/timezones";
@@ -175,6 +177,8 @@ export default function SettingsPage() {
 
       <TwoFactorCard />
 
+      <YourDataCard />
+
       <WorkspaceCard />
 
       <BillingSummaryCard />
@@ -183,7 +187,7 @@ export default function SettingsPage() {
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div>
             <CardTitle className="text-base">Recently deleted</CardTitle>
-            <CardDescription>Restore leads, opportunities, contacts and companies that were deleted.</CardDescription>
+            <CardDescription>Restore leads, opportunities, contacts and companies for 30 days. After that they are gone for good.</CardDescription>
           </div>
           <Button asChild variant="outline" size="sm">
             <Link href="/recently-deleted">Open</Link>
@@ -191,10 +195,14 @@ export default function SettingsPage() {
         </CardHeader>
       </Card>
 
+      <WorkspaceDataCard />
+
       </div>
 
       <div className="space-y-4">
       <CaptureKeysCard />
+
+      <CallRulesCard />
 
       <Card>
         <CardHeader className="flex flex-row items-start justify-between gap-4">

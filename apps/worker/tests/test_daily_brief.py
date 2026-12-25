@@ -119,3 +119,13 @@ def test_the_brief_is_skipped_without_an_email_provider(fake_sb, monkeypatch):
 
     assert worker_app.daily_brief() == "skip:no_resend"
     assert fake_sb.calls == []
+
+
+def test_an_admin_who_turned_it_off_gets_none(fake_sb, outbox):
+    fake_sb.responses = _responses()
+    fake_sb.responses["GET /users"][0]["wants_daily_brief"] = False
+
+    worker_app.daily_brief()
+
+    assert [mail["json"]["to"] for mail in outbox.sent] == [["b@example.com"]]
+    assert "/settings#emails" in outbox.sent[0]["json"]["html"]

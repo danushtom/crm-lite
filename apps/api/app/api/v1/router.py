@@ -24,10 +24,12 @@ from app.api.v1.endpoints import (
     imports,
     lead_capture,
     leads,
+    legal,
     meetings,
     notifications,
     opportunities,
     organizations,
+    own_data,
     proposals,
     recently_deleted,
     roles,
@@ -63,6 +65,9 @@ api_router.include_router(notifications.router)
 api_router.include_router(roles.router, dependencies=_writable)
 api_router.include_router(agents.router, dependencies=_writable)
 api_router.include_router(organizations.router)
+# Never gated by plan: people have a right to their data, and to leave, whether they pay or not.
+api_router.include_router(own_data.router)
+api_router.include_router(legal.router)
 api_router.include_router(billing.router)
 api_router.include_router(ai.router, dependencies=[Depends(plan_gate(FEATURE_AI))])
 api_router.include_router(

@@ -19,6 +19,8 @@ the resolved `calls` row points at -- not from the payload, for the same reason 
 from __future__ import annotations
 
 import logging
+import re
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
 from dracara_ai import voice_script
@@ -26,6 +28,7 @@ from dracara_ai.errors import AiError
 
 from app.core.errors import NotFoundError
 from app.db.supabase import SupabaseAdminClient
+from app.services import call_rules
 from app.services import leads as lead_service
 from app.services.ai import knowledge_base
 
@@ -135,11 +138,63 @@ async def get_lead_context(
     return {"shared": shared}
 
 
+#: How a model may word that someone wants to be left alone. Assistants that were set up before
+#: `do_not_call` existed only send this text. Reading too much into it costs a call; reading too
+#: little into it means calling someone who was promised that nobody would.
+_NO_MORE_CALLS = re.compile(
+    r"not[ _-]?interested|do[ _-]?n[o']?t[ _-]?(call|contact)|stop[ _-]?call|no[ _-]?more[ _-]?call"
+    r"|opt(ed)?[ _-]?out|unsubscribe|remove[d]?\b|\bdnc\b",
+    re.IGNORECASE,
+)
+
+
+async def _stop_calling(org_id: str, call_id: str, admin_db: SupabaseAdminClient) -> None:
+    """Take back the consent of whoever is on the phone, so that the agent's promise not to call
+    again holds: outbound calls are refused without it. The same person can be on file more than
+    once, and with their number written differently, so every contact who would be reached by
+    that number is included."""
+    scope = {"organization_id": f"eq.{org_id}"}
+    result = await admin_db.select(
+        "calls",
+        params={"select": "contact_id,direction,from_number,to_number", "id": f"eq.{call_id}", **scope},
+    )
+    call = result.first()
+    if call is None:
+        return
+    withdrawn = {
+        "ai_call_consent": False,
+        "ai_call_consent_at": None,
+        "ai_call_consent_recorded_by": None,
+        "ai_call_consent_source": None,
+        "ai_call_consent_note": None,
+        # Makes a later consent say how it came about, see the legal_safety migration.
+        "ai_call_opted_out_at": datetime.now(timezone.utc).isoformat(),
+    }
+    reached = {str(call["contact_id"])} if call.get("contact_id") else set()
+    number = call.get("from_number" if call.get("direction") == "inbound" else "to_number")
+    if number:
+        listed = await admin_db.select(
+            "contacts",
+            params={"select": "id,phone", "phone": "not.is.null", "limit": "10000", **scope},
+        )
+        reached |= {
+            str(c["id"]) for c in listed.rows if call_rules.same_number(c.get("phone"), number)
+        }
+    if reached:
+        await admin_db.update(
+            "contacts", {"id": f"in.({','.join(sorted(reached))})", **scope}, withdrawn
+        )
+    logger.info("voice_call_consent_withdrawn org_id=%s call_id=%s", org_id, call_id)
+
+
 async def log_call_outcome(org_id: str, arguments: dict[str, Any], admin_db: SupabaseAdminClient) -> dict[str, Any]:
     call_id = arguments.get("call_id")
     outcome = arguments.get("outcome")
     if not call_id or not outcome:
         return {"error": "call_id and outcome are required"}
+    # First, so that it holds even if recording the rest fails.
+    if arguments.get("do_not_call") is True or _NO_MORE_CALLS.search(str(outcome)):
+        await _stop_calling(org_id, call_id, admin_db)
     await admin_db.update(
         "calls",
         {"id": f"eq.{call_id}", "organization_id": f"eq.{org_id}"},

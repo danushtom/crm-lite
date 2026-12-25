@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
+from zoneinfo import available_timezones
 
-from pydantic import EmailStr, Field
+from pydantic import EmailStr, Field, field_validator
 
 from app.domain.enums import LeadSource
 from app.schemas.common import APIModel, PatchModel, StrictAPIModel
+
+
+#: How someone agreed to be called by an AI. Same values as the check in the database.
+ConsentSource = Literal["web_form", "written", "verbal", "contract", "other"]
 
 
 class ContactCreate(StrictAPIModel):
@@ -36,6 +42,27 @@ class ContactUpdate(PatchModel):
     ai_call_consent: bool | None = Field(
         default=None, description="Required before a voice agent may place an outbound AI call to this contact."
     )
+    ai_call_consent_source: ConsentSource | None = Field(
+        default=None, description="How they agreed. Needed together with the consent."
+    )
+    ai_call_consent_note: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Where the proof is, e.g. the date of the email. Needed after an opt-out.",
+    )
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="IANA zone of where they are. Without it, the phone number decides when they "
+        "may be called.",
+    )
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, value: str | None) -> str | None:
+        if value is not None and value not in available_timezones():
+            raise ValueError("Not a known time zone")
+        return value
 
 
 class CompanyRef(APIModel):
@@ -59,6 +86,13 @@ class Contact(APIModel):
     )
     is_primary: bool = False
     ai_call_consent: bool = False
+    ai_call_consent_source: str | None = None
+    ai_call_consent_note: str | None = None
+    ai_call_consent_at: datetime | None = Field(default=None, description="When it was recorded.")
+    ai_call_opted_out_at: datetime | None = Field(
+        default=None, description="When they asked not to be called again by an AI."
+    )
+    timezone: str | None = None
     created_at: datetime | None = None
 
     # Marketing attribution, exactly as the click carried it. Read-only: these are stamped by

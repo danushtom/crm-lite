@@ -179,6 +179,8 @@ export interface Call extends CallSummary {
   transcript: string | null;
   summary: string | null;
   suggested_next_action: string | null;
+  /** Set once recording and transcript were deleted, after the workspace's own limit. */
+  content_deleted_at?: string | null;
 }
 
 export type LeadStage =
@@ -248,6 +250,14 @@ export interface ContactRow {
   deleted_at?: string | null;
   /** Required before a voice agent may place an outbound AI call to this contact. */
   ai_call_consent: boolean;
+  /** How they agreed. Nobody is called while this is missing. */
+  ai_call_consent_source?: "web_form" | "written" | "verbal" | "contract" | "other" | null;
+  ai_call_consent_note?: string | null;
+  ai_call_consent_at?: string | null;
+  /** When they asked an AI agent not to call again. */
+  ai_call_opted_out_at?: string | null;
+  /** Where they are, if their phone number does not say so. */
+  timezone?: string | null;
 
   /**
    * Marketing attribution, exactly as the click carried it. Written only by the public

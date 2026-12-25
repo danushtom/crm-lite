@@ -46,6 +46,7 @@ from app.schemas.voice_agents import (
     VoiceAgentTemplate,
     VoiceAgentUpdate,
 )
+from app.services import call_rules
 from app.services import voice_agents as voice_agent_service
 from app.services import storage
 from app.services import voice_platform
@@ -83,10 +84,14 @@ async def _organization_name(db: DbDep, organization_id: str) -> str:
     return result.one("Organization").get("name") or "our team"
 
 
-async def _require_compliance_ack(db: DbDep, organization_id: str) -> None:
+async def _require_compliance_ack(db: DbDep, organization_id: str) -> dict:
+    """Returns the organization's calling hours, which every caller needs next."""
     result = await db.select(
         "organizations",
-        params={"select": "ai_calling_compliance_ack_at", "id": f"eq.{organization_id}"},
+        params={
+            "select": "ai_calling_compliance_ack_at,ai_call_hours_start,ai_call_hours_end",
+            "id": f"eq.{organization_id}",
+        },
     )
     row = result.first()
     if not row or not row.get("ai_calling_compliance_ack_at"):
@@ -94,6 +99,7 @@ async def _require_compliance_ack(db: DbDep, organization_id: str) -> None:
             "Your organization must acknowledge AI calling compliance requirements first",
             code="compliance_ack_required",
         )
+    return row
 
 
 @router.get(
@@ -629,7 +635,9 @@ async def delete_document(
     description=(
         "Requires a role with full organization access and the org's compliance "
         "acknowledgment. Blocked (still logged, as `no_consent_blocked`) if the contact has "
-        "not consented to AI calls."
+        "not consented to AI calls. Refused with `consent_source_missing` when nobody noted how "
+        "they consented, and with `outside_calling_hours` or `unknown_timezone` by the time of "
+        "day where the contact is."
     ),
     responses=ERROR_RESPONSES,
 )
@@ -641,7 +649,7 @@ async def place_outbound_call(
     profile: ProfileDep,
     _perm: Annotated[dict, Depends(require_permission("voice_agents.manage"))],
 ) -> CallSummary:
-    await _require_compliance_ack(db, profile["organization_id"])
+    hours = await _require_compliance_ack(db, profile["organization_id"])
 
     agent_result = await db.select("voice_agents", params={"select": "*", "id": f"eq.{voice_agent_id}"})
     agent = agent_result.one("Voice agent")
@@ -651,7 +659,11 @@ async def place_outbound_call(
         raise NotConfiguredError("This voice agent has no phone number assigned")
 
     contact_result = await db.select(
-        "contacts", params={"select": "phone,ai_call_consent", "id": f"eq.{body.contact_id}"}
+        "contacts",
+        params={
+            "select": "phone,ai_call_consent,ai_call_consent_source,timezone",
+            "id": f"eq.{body.contact_id}",
+        },
     )
     contact = contact_result.one("Contact")
     number_result = await db.select("phone_numbers", params={"select": "e164_number", "id": f"eq.{agent['phone_number_id']}"})
@@ -690,6 +702,20 @@ async def place_outbound_call(
         row = blocked.one("Call")
         await finalize_call(admin_db, row)
         raise ForbiddenError("This contact has not consented to AI calls", code="no_consent")
+    if not contact.get("ai_call_consent_source"):
+        # Recorded before the source was asked for. A consent nobody can prove protects nobody.
+        raise ForbiddenError(
+            "Nobody noted how this contact agreed to AI calls. Add that on the contact first.",
+            code="consent_source_missing",
+        )
+
+    to_number = call_rules.normalize(contact["phone"])
+    call_rules.require_calling_hours(
+        to_number,
+        contact.get("timezone"),
+        start=hours.get("ai_call_hours_start") or call_rules.DEFAULT_START,
+        end=hours.get("ai_call_hours_end") or call_rules.DEFAULT_END,
+    )
 
     created = await admin_db.insert(
         "calls",
@@ -700,7 +726,7 @@ async def place_outbound_call(
             "lead_id": body.lead_id,
             "direction": "outbound",
             "status": "queued",
-            "to_number": contact["phone"],
+            "to_number": to_number,
             "from_number": from_number,
             "initiated_by": profile["id"],
             # Captured now, because the agent can be re-scripted tomorrow and "what was it told
@@ -719,7 +745,7 @@ async def place_outbound_call(
     try:
         provider_call_id = await voice_platform.place_outbound_call(
             platform_assistant_id=agent["platform_assistant_id"],
-            to_number=contact["phone"],
+            to_number=to_number,
             from_number=from_number,
             metadata={
                 "call_id": call["id"],

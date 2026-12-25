@@ -53,6 +53,17 @@ app.conf.beat_schedule = {
     "call-notes": {"task": "worker_app.call_notes", "schedule": crontab(minute="*/2")},
     "deal-health": {"task": "worker_app.deal_health", "schedule": crontab(minute=0, hour=7)},
     "calendar-push": {"task": "worker_app.calendar_push", "schedule": crontab(minute="*/2")},
+    # Privacy jobs, see privacy_jobs.py. People who delete a workspace are locked out at once; this
+    # is how soon after that its data is gone.
+    "delete-workspaces": {"task": "worker_app.delete_workspaces", "schedule": crontab(minute="*/10")},
+    "delete-elsewhere": {
+        "task": "worker_app.delete_elsewhere",
+        "schedule": crontab(minute="5-59/10"),
+    },
+    "apply-retention": {
+        "task": "worker_app.apply_retention",
+        "schedule": crontab(minute=20, hour=3),
+    },
     "reindex-knowledge-base": {
         "task": "worker_app.reindex_knowledge_base",
         "schedule": crontab(minute=30, hour="*/2"),
@@ -81,7 +92,8 @@ def _full_access_users(sb: SupabaseAdmin) -> list[dict]:
         "GET",
         "/users",
         params={
-            "select": "id,email,full_name,organization_id,roles!inner(grants_full_access)",
+            "select": "id,email,full_name,organization_id,wants_daily_brief,"
+            "roles!inner(grants_full_access)",
             "roles.grants_full_access": "eq.true",
             "is_active": "eq.true",
         },
@@ -407,6 +419,7 @@ def _count_by_org(rows: list[dict] | None) -> dict[str, int]:
 
 def _brief_html(*, name: str, org_name: str, due_today: int, overdue: int, new_leads: int) -> str:
     link = f"{ENV.web_app_url.rstrip('/')}/dashboard"
+    settings_link = f"{ENV.web_app_url.rstrip('/')}/settings#emails"
     rows = "".join(
         f"<tr><td style='padding:4px 16px 4px 0'>{label}</td>"
         f"<td style='padding:4px 0;font-weight:600'>{value}</td></tr>"
@@ -422,7 +435,8 @@ def _brief_html(*, name: str, org_name: str, due_today: int, overdue: int, new_l
         f"<table>{rows}</table>"
         f"<p><a href='{html.escape(link)}'>Open your dashboard</a></p>"
         "<p style='color:#6b7280;font-size:12px'>You receive this because you are an admin of "
-        "this workspace in Dracara Growth OS.</p>"
+        "this workspace in Dracara Growth OS. "
+        f"<a href='{html.escape(settings_link)}'>Turn it off in your settings</a>.</p>"
     )
 
 
@@ -487,6 +501,8 @@ def daily_brief() -> str:
     sent = 0
     for admin in _full_access_users(sb):
         org_id = str(admin["organization_id"])
+        if admin.get("wants_daily_brief") is False:
+            continue
         if not admin.get("email") or (live_orgs is not None and org_id not in live_orgs):
             continue
         try:
@@ -577,6 +593,35 @@ def reindex_knowledge_base() -> str:
     from ai_jobs import run_reindex_knowledge_base
 
     return run_reindex_knowledge_base()
+
+
+# ---------------------------------------------------------------------------
+# Privacy jobs. The implementations live in privacy_jobs.py.
+# ---------------------------------------------------------------------------
+
+
+@app.task(name="worker_app.delete_workspaces")
+def delete_workspaces() -> str:
+    """Empty the workspaces whose admins deleted them."""
+    from privacy_jobs import run_delete_workspaces
+
+    return run_delete_workspaces(_sb())
+
+
+@app.task(name="worker_app.delete_elsewhere")
+def delete_elsewhere() -> str:
+    """Delete files, recordings, sign-ins and vectors whose rows are gone."""
+    from privacy_jobs import run_delete_elsewhere
+
+    return run_delete_elsewhere(_sb())
+
+
+@app.task(name="worker_app.apply_retention")
+def apply_retention() -> str:
+    """Delete what has been kept for as long as it may be."""
+    from privacy_jobs import run_apply_retention
+
+    return run_apply_retention(_sb())
 
 
 # ---------------------------------------------------------------------------

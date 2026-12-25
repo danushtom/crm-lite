@@ -1,7 +1,7 @@
 celery[redis]>=5.4.0
 redis>=5.2.0
 # Error monitoring; inert unless SENTRY_DSN is set.
-sentry-sdk[celery]>=2.19.0
+sentry-sdk[celery]>=2.19.0,<3
 httpx>=0.28.1
 pydantic-settings>=2.7.0
 google-api-python-client>=2.159.0
@@ -18,6 +18,13 @@ google-auth-httplib2>=0.2.0
 
 # Shared AI layer -- the worker runs the call-notes and deal-health graphs from here.
 -e ../../packages/ai
+
+# Not used directly. Older versions of these, which other packages bring along, have known
+# security holes.
+certifi>=2026.10.18
+oauthlib>=4.0.1
+pyasn1>=0.6.5
+urllib3>=2.8.1
 
 # Testing
 pytest>=8.3.4

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from functools import lru_cache
 
 from pydantic import Field
@@ -58,6 +59,25 @@ class Settings(BaseSettings):
     dodo_product_starter: str = Field(default="", validation_alias="DODO_PRODUCT_STARTER")
     dodo_product_growth: str = Field(default="", validation_alias="DODO_PRODUCT_GROWTH")
     dodo_product_scale: str = Field(default="", validation_alias="DODO_PRODUCT_SCALE")
+
+    # --- Legal --------------------------------------------------------------
+    #: Who runs this deployment, as the terms and the privacy policy have to say. All four of
+    #: name, address, email and country are needed before anything is published; see
+    #: app/services/legal.py and SETUP.md, "Legal".
+    legal_name: str = Field(default="", validation_alias="LEGAL_NAME")
+    legal_address: str = Field(default="", validation_alias="LEGAL_ADDRESS")
+    legal_email: str = Field(default="", validation_alias="LEGAL_EMAIL")
+    legal_country: str = Field(default="", validation_alias="LEGAL_COUNTRY")
+    #: The person for complaints and privacy, such as India's grievance officer.
+    legal_officer: str = Field(default="", validation_alias="LEGAL_OFFICER")
+    #: Companies that get at the data besides those this API knows from its own settings, such
+    #: as the hosting company: "Example Hosting (servers, Germany); Example Mail (email, USA)".
+    legal_helpers: str = Field(default="", validation_alias="LEGAL_HELPERS")
+    #: The day the texts last changed in a way that matters to people. A new one asks everybody
+    #: to agree again.
+    legal_version: date = Field(default=date(2026, 12, 25), validation_alias="LEGAL_VERSION")
+    #: A folder with terms.md, privacy.md or processing.md of your own, used instead of ours.
+    legal_dir: str = Field(default="", validation_alias="LEGAL_DIR")
 
     # --- Rate limiting ----------------------------------------------------
     rate_limit_default: str = Field(default="300/minute", validation_alias="RATE_LIMIT_DEFAULT")
@@ -136,6 +156,11 @@ class Settings(BaseSettings):
             problems.append("RATE_LIMIT_STORAGE_URI is memory://: limits are per process, not shared")
         if not self.supabase_service_role_key:
             problems.append("SUPABASE_SERVICE_ROLE_KEY is unset: invites, billing and webhooks will fail")
+        if not self.legal_configured:
+            problems.append(
+                "LEGAL_NAME, LEGAL_ADDRESS, LEGAL_EMAIL and LEGAL_COUNTRY are not all set: there are "
+                "no terms and no privacy policy, so the signup page stays closed"
+            )
         if not self.sentry_dsn:
             problems.append("SENTRY_DSN is unset: errors will only reach the logs")
         if not self.billing_configured:
@@ -143,6 +168,13 @@ class Settings(BaseSettings):
         elif self.dodo_payments_environment.lower() not in {"live", "live_mode", "production"}:
             problems.append("DODO_PAYMENTS_ENVIRONMENT is not live: checkouts use test mode")
         return problems
+
+    @property
+    def legal_configured(self) -> bool:
+        return all(
+            v.strip()
+            for v in (self.legal_name, self.legal_address, self.legal_email, self.legal_country)
+        )
 
     @property
     def billing_configured(self) -> bool:

@@ -34,6 +34,15 @@ KEY_AUTHENTICATED_ALLOWED = {f"{API_V1_PREFIX}/lead-capture"}
 #: routes (versioning, summary, bearer security) is still enforced below.
 STREAMING_ALLOWED = {f"{API_V1_PREFIX}/ai/chat"}
 
+#: Copies of data to take along. They answer with a file, and say so in the schema.
+DOWNLOADS_ALLOWED = {
+    f"{API_V1_PREFIX}/auth/me/export",
+    f"{API_V1_PREFIX}/organizations/me/export",
+}
+
+#: Readable by anyone, on purpose: people have to see the terms before they have an account.
+PUBLIC_ALLOWED = {f"{API_V1_PREFIX}/legal"}
+
 
 def test_service_root_advertises_versions(client):
     body = client.get("/").json()
@@ -89,6 +98,9 @@ def test_every_operation_declares_a_summary_and_success_schema(client):
             if path in STREAMING_ALLOWED:
                 assert "text/event-stream" in content, f"{label} must declare its stream schema"
                 continue
+            if path in DOWNLOADS_ALLOWED:
+                assert "application/zip" in content, f"{label} must declare the file it sends"
+                continue
             schema = content.get("application/json", {}).get("schema")
             if not schema:
                 missing_schema.append(label)
@@ -106,6 +118,7 @@ def test_protected_routes_declare_security(client):
             path in UNVERSIONED_ALLOWED
             or path in SIGNATURE_VERIFIED_ALLOWED
             or path in KEY_AUTHENTICATED_ALLOWED
+            or path in PUBLIC_ALLOWED
         ):
             continue
         for method, operation in operations.items():

@@ -228,6 +228,7 @@ export function EntityDrawer({
   onOpenChange,
   open,
   destructiveAction,
+  submitVariant = "navy",
   children,
 }: {
   /** Leave out when something else opens the drawer, and pass `open` instead. */
@@ -245,6 +246,8 @@ export function EntityDrawer({
   onOpenChange?: (open: boolean) => void;
   /** Rendered on the left of the footer — a delete action, typically. */
   destructiveAction?: ReactNode;
+  /** "destructive" for panels whose whole point is to delete something. */
+  submitVariant?: "navy" | "destructive";
   children: ReactNode;
 }) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -294,7 +297,7 @@ export function EntityDrawer({
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" variant="navy" pending={isPending} disabled={!canSubmit}>
+              <Button type="submit" variant={submitVariant} pending={isPending} disabled={!canSubmit}>
                 {isPending ? (pendingLabel ?? "Saving…") : submitLabel}
               </Button>
             </div>

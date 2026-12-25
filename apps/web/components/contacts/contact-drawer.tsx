@@ -10,6 +10,9 @@ import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { LEAD_SOURCE_OPTIONS, changedFields, compactPayload } from "@/lib/forms";
 import { useAllCompanies } from "@/lib/queries";
+import { CONSENT_SOURCES, consentProblem } from "@/lib/consent";
+import { formatDate } from "@/lib/format";
+import { timezoneLabel, timezoneOptions } from "@/lib/timezones";
 import { useApiMutation } from "@/lib/use-api-mutation";
 import { DrawerDelete, EntityDrawer, SearchField, SelectField, TextField } from "@/components/shared/entity-drawer";
 
@@ -37,6 +40,13 @@ function toForm(contact: ContactRow): Form {
   };
 }
 
+const toConsent = (contact?: ContactRow) => ({
+  agreed: contact?.ai_call_consent ?? false,
+  source: contact?.ai_call_consent_source ?? "",
+  note: contact?.ai_call_consent_note ?? "",
+  timezone: contact?.timezone ?? "",
+});
+
 /**
  * Create or edit a contact.
  *
@@ -48,12 +58,12 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<Form>(contact ? toForm(contact) : EMPTY);
-  const [aiCallConsent, setAiCallConsent] = useState(contact?.ai_call_consent ?? false);
+  const [consent, setConsent] = useState(toConsent(contact));
 
   useEffect(() => {
     if (open && contact) {
       setForm(toForm(contact));
-      setAiCallConsent(contact.ai_call_consent ?? false);
+      setConsent(toConsent(contact));
     }
   }, [open, contact]);
 
@@ -85,13 +95,19 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
       // Only sent when actually toggled -- otherwise an unrelated edit (e.g. a role change)
       // would re-stamp the consent timestamp/recorder every time, implying re-consent that
       // never happened.
-      if (aiCallConsent !== (contact!.ai_call_consent ?? false)) {
-        editable.ai_call_consent = aiCallConsent;
+      const before = toConsent(contact);
+      const changes: Record<string, unknown> = { ...editable };
+      if (consent.agreed !== before.agreed) changes.ai_call_consent = consent.agreed;
+      if (consent.agreed) {
+        const starts = !before.agreed;
+        if (starts || consent.source !== before.source) changes.ai_call_consent_source = consent.source;
+        if (starts || consent.note !== before.note) changes.ai_call_consent_note = consent.note.trim() || null;
       }
+      if (consent.timezone !== before.timezone) changes.timezone = consent.timezone || null;
       return apiFetch<ContactRow>(`/contacts/${contact!.id}`, {
         method: "PATCH",
         headers: { "If-Match": `"${contact!.version}"` },
-        body: JSON.stringify(editable),
+        body: JSON.stringify(changes),
       });
     },
     onSuccess: (saved) => {
@@ -119,6 +135,9 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
       setOpen(false);
     },
   });
+
+  const refusedAt = contact?.ai_call_opted_out_at ?? null;
+  const missing = consentProblem(consent, Boolean(refusedAt));
 
   const trigger = editing ? (
     <Button variant="outline" size="sm" className="h-8 gap-1.5 text-xs">
@@ -150,7 +169,7 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
       }
       submitLabel={editing ? "Save changes" : "Create contact"}
       pendingLabel={editing ? "Saving…" : "Creating…"}
-      canSubmit={Boolean(form.full_name.trim() && form.company_id)}
+      canSubmit={Boolean(form.full_name.trim() && form.company_id) && !missing}
       isPending={save.isPending || remove.isPending}
       onSubmit={() => save.mutate()}
       destructiveAction={
@@ -225,20 +244,63 @@ export function ContactDrawer({ contact }: { contact?: ContactRow }) {
       />
 
       {editing ? (
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={aiCallConsent}
-            onChange={(e) => setAiCallConsent(e.target.checked)}
-          />
-          <span>
-            <span className="font-medium">Consented to AI calls.</span>{" "}
-            <span className="text-muted-foreground">
-              Required before a voice agent may place an outbound call to this contact.
+        <fieldset className="space-y-4 rounded-xl border border-border/70 p-4">
+          <legend className="px-1 text-sm font-medium">Calls by an AI agent</legend>
+          {refusedAt && !contact?.ai_call_consent ? (
+            <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+              They asked on {formatDate(refusedAt)} not to be called again. Only change this if they agreed since then.
+            </p>
+          ) : null}
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 accent-[#0A1128]"
+              checked={consent.agreed}
+              onChange={(e) => setConsent({ ...consent, agreed: e.target.checked })}
+            />
+            <span>
+              They agreed to be called by an AI
+              <span className="block text-muted-foreground">
+                Without it they are never called. You have to be able to prove it.
+              </span>
             </span>
-          </span>
-        </label>
+          </label>
+          {consent.agreed ? (
+            <div className="space-y-4 animate-in fade-in slide-in-from-top-1 duration-200">
+              <SelectField
+                id="contact-consent-source"
+                label="How did they agree?"
+                required
+                placeholder="Choose"
+                value={consent.source}
+                onChange={(source) => setConsent({ ...consent, source })}
+                options={[...CONSENT_SOURCES]}
+              />
+              <TextField
+                id="contact-consent-note"
+                label="Where is the proof?"
+                required={Boolean(refusedAt)}
+                maxLength={500}
+                placeholder="Email of 3 December, form on /demo"
+                value={consent.note}
+                onChange={(note) => setConsent({ ...consent, note })}
+                error={consent.source ? missing : null}
+              />
+            </div>
+          ) : null}
+          <SearchField
+            id="contact-timezone"
+            label="Their time zone"
+            placeholder="As their phone number says"
+            value={consent.timezone}
+            onChange={(timezone) => setConsent({ ...consent, timezone })}
+            options={[
+              { value: "", label: "As their phone number says" },
+              ...timezoneOptions(consent.timezone).map((zone) => ({ value: zone, label: timezoneLabel(zone) })),
+            ]}
+            hint="Decides when an AI agent may call. Set it when they live somewhere else than their number."
+          />
+        </fieldset>
       ) : null}
     </EntityDrawer>
   );

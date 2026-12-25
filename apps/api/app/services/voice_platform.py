@@ -101,6 +101,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "properties": {
                     "outcome": {"type": "string"},
                     "summary": {"type": "string"},
+                    "do_not_call": {
+                        "type": "boolean",
+                        "description": (
+                            "True if they are not interested, asked not to be called or contacted "
+                            "again, or asked to be removed. They are then never called again."
+                        ),
+                    },
                 },
                 "required": ["outcome"],
             },

@@ -18,7 +18,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from app.api.health import router as health_router
 from app.api.v1.router import api_router as v1_router
 from app.core.config import API_V1_PREFIX, settings
-from app.core.errors import register_exception_handlers
+from app.core.errors import APIError, register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.monitoring import init_monitoring
 from app.core.idempotency import IdempotencyMiddleware
@@ -28,8 +28,9 @@ from app.core.middleware import (
     SecurityHeadersMiddleware,
 )
 from app.core.rate_limit import limiter
-from app.db.supabase import close_http_client, open_http_client
+from app.db.supabase import SupabaseAdminClient, close_http_client, open_http_client
 from app.schemas.dashboard import ServiceInfo
+from app.services import legal
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,8 @@ TAGS_METADATA = [
     {"name": "Roles", "description": "Organization-owned roles and their permission grants."},
     {"name": "Agents", "description": "Team management and performance. Admin only."},
     {"name": "Organizations", "description": "The caller's own tenant. Read by any member, renamed by an admin."},
+    {"name": "Your data", "description": "Copies of data to take along, deleting an account or a workspace, and how long calls are kept."},
+    {"name": "Legal", "description": "The terms, privacy policy and data processing agreement (public), and agreeing to them."},
     {"name": "Lead Capture", "description": "Public form/ad lead intake, authenticated by a capture key rather than a JWT, plus admin management of those keys."},
     {"name": "Voice Agents", "description": "AI voice agents that place and receive phone calls. Not to be confused with 'Agents' (team members)."},
     {"name": "Voice Webhooks", "description": "Callbacks from the voice platform (call lifecycle, tool-calling). Signature-verified, not JWT-authenticated."},
@@ -98,6 +101,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     )
     for problem in settings.production_problems():
         logger.error("production config: %s", problem)
+    texts = legal.current()
+    if texts is not None and settings.supabase_service_role_key:
+        try:
+            await legal.keep(SupabaseAdminClient(), texts)
+        except APIError as exc:
+            # Kept again whenever someone agrees, so this is not worth refusing to start.
+            logger.error("could not store the wording of the terms: %s", exc.detail)
     try:
         yield
     finally:
@@ -139,7 +149,14 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-ID", "If-Match"],
-        expose_headers=["X-Request-ID", "X-API-Version", "Location", "Server-Timing"],
+        expose_headers=[
+            "X-Request-ID",
+            "X-API-Version",
+            "Location",
+            "Server-Timing",
+            # The names of downloads.
+            "Content-Disposition",
+        ],
         max_age=600,
     )
     app.add_middleware(RequestContextMiddleware, api_version=API_VERSION)

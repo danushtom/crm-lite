@@ -152,6 +152,7 @@ The worker reads its own `.env` in `apps/worker/` (see `apps/worker/env.py`):
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Yes | The worker always acts with the service role — it has no per-request user token |
 | `REDIS_URL` | Yes | Celery broker and result backend, e.g. `redis://localhost:6379/0` |
 | `RESEND_API_KEY`, `EMAIL_FROM`, `WEB_APP_URL` | Only for the daily brief job | Each organization's admins get a morning summary of their own organization; lapsed organizations are skipped. Without a key the job does nothing. `EMAIL_FROM` must be on a domain verified in Resend |
+| `VOICE_PLATFORM_API_KEY`, `PROPOSALS_BUCKET`, `VOICE_KB_BUCKET` | With AI calls or other bucket names | For deleting recordings, agents and files. Same values as the backend's |
 | `SENTRY_DSN`, `ENVIRONMENT`, `RELEASE` | No | Error monitoring for scheduled jobs; blank disables it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Only for calendar sync | Duplicated from the backend's `.env` deliberately — the worker is a separate process with its own settings module |
 
@@ -306,7 +307,56 @@ The prices shown in the app come from `PLANS` in `apps/api/app/services/billing.
 
 How it fits together: the subscription state lives in `organization_subscriptions`, which only the service role can write (members can read their own row). Checkout creates a Dodo customer for the organization and stores its id; the webhook finds the organization by that stored customer id — never by the payload's metadata — verifies the Standard Webhooks signature, ignores duplicate deliveries and out-of-order events, and updates plan, status and seats. Plan changes and seat changes are prorated immediately; invoices, payment methods and cancellation are handled in Dodo's hosted customer portal. Inviting or reactivating a user beyond the seat count is refused with `402` (`code: seat_limit_reached`).
 
-## 10. Deploying
+## 10. Legal
+
+This is not legal advice. The app ships with terms, a privacy policy and a data processing agreement that describe what it does. **Have a lawyer in your country read them before strangers sign up**, above all the parts about AI phone calls and payment.
+
+### 10.1 Say who you are
+
+| Variable | What goes there |
+| --- | --- |
+| `LEGAL_NAME` | Your full name, or the registered name of your company with its number |
+| `LEGAL_ADDRESS` | A postal address in one line, not a P.O. box |
+| `LEGAL_EMAIL` | An address that someone reads: complaints, privacy requests and authorities come here |
+| `LEGAL_COUNTRY` | The country whose law applies, usually yours |
+| `LEGAL_OFFICER` | The person for complaints and privacy, such as the grievance officer that India asks for |
+| `LEGAL_HELPERS` | Companies that get at the data besides those the API lists by itself (Supabase, OpenAI, Exa, Vapi, Twilio, Google, Dodo and Sentry, as far as they are configured): your hosting, Resend, Redis and Qdrant providers. Separate them with semicolons |
+| `LEGAL_VERSION` | The day the texts last changed in a way that matters to people, e.g. `2027-01-31`. Everyone is asked again after a change |
+| `LEGAL_DIR` | A folder with `terms.md`, `privacy.md` or `processing.md` of your own. Start from `apps/api/app/legal_texts` |
+
+Until the first four are set nothing is published, and in production the signup page stays closed.
+
+### 10.2 What the app does by itself
+
+| Duty | How |
+| --- | --- |
+| Terms, privacy policy, contact | `/legal/...`, linked from every sign-in page. People agree when they sign up, on their first visit after an invite, and when the version changes. Stored with the exact text |
+| Copy of one's data | Settings → Your data, and for admins Settings → Workspace data |
+| Deleting an account | Settings → Your data. Work goes to the longest-serving admin, the name goes everywhere |
+| Deleting a workspace | Settings → Workspace data. Cancels the plan, locks everyone out, and the worker deletes the rest within minutes, including files, recordings at the voice platform, search vectors and sign-ins |
+| Deleted records | Can be restored for 30 days, then erased, with their history |
+| AI calls | Only with a consent that says how it was given; only between the hours in Settings → AI calls (at most 8:00 to 21:00) in the time zone of the person called; never again after they said so |
+| Recordings and transcripts | Deleted after the workspace's own limit: 180 days for new ones. **Workspaces from before this existed keep theirs until an admin sets a limit** |
+
+These need the worker **and** beat running, and on the worker `VOICE_PLATFORM_API_KEY` (recordings) and `AI_ENABLED` (vectors). What could not be deleted yet stays in the table `erasures` and is tried again every ten minutes. Look into it now and then:
+
+```sql
+select kind, attempts, last_error, created_at from erasures order by created_at;
+```
+
+To delete someone who cannot sign in, delete their user under Authentication in the Supabase dashboard. The database does the rest. It refuses for a workspace's last admin.
+
+### 10.3 What only you can do
+
+- Have the texts read by a lawyer, and look the product's name up in the trademark registers.
+- Sign the data processing agreements of the companies above. Most have one in their settings.
+- For AI calls, find out what applies where you and your customers call: written consent and do-not-call registers in the USA (TCPA), registration of callers and templates in India (TRAI), consent for every advertising call in most of the EU. A single wrong call can cost hundreds of dollars.
+- Answer people who ask about their data within a month, for free.
+- When data gets out: tell the authority within 72 hours in the EU and the UK. India asks for a report to CERT-In within 6 hours. Tell your customers without delay.
+- Outside the EU or the UK, but with customers there? You may need a representative (article 27 of the GDPR).
+- Google asks apps that read calendars to be verified before strangers can connect one.
+
+## 11. Deploying
 
 Three images, built from the repo root (each needs the workspace packages):
 
@@ -321,13 +371,13 @@ Plus Redis (Celery broker and shared rate-limit counters) and, for the AI featur
 Before the first production deploy:
 
 1. **Database**: `supabase db push` against the production project. Migrations are forward-only; apply them before rolling out code that depends on them.
-2. **Environment**: `ENVIRONMENT=production`, `LOG_JSON=true`, real `WEB_APP_URL` and `CORS_ORIGINS` (your web origin only), `API_PUBLIC_BASE_URL`, `RATE_LIMIT_STORAGE_URI=redis://...`, `SENTRY_DSN`, live Dodo keys, `QDRANT_API_KEY`. The API logs a `production config:` error at startup for each of these it finds still set for development — check the first boot's logs.
+2. **Environment**: `ENVIRONMENT=production`, `LOG_JSON=true`, real `WEB_APP_URL` and `CORS_ORIGINS` (your web origin only), `API_PUBLIC_BASE_URL`, `RATE_LIMIT_STORAGE_URI=redis://...`, `SENTRY_DSN`, live Dodo keys, `QDRANT_API_KEY`, and the `LEGAL_*` variables (section 10). The API logs a `production config:` error at startup for each of these it finds still set for development — check the first boot's logs.
 3. **Proxy**: set `FORWARDED_ALLOW_IPS` on the API to your load balancer's address range (or `*` if it is the only way in), so rate limits and logs see real client addresses rather than the proxy's.
 4. **Supabase Auth** (section 3.3.1): Site URL, the `/auth/confirm` redirect URL, and custom SMTP.
 5. **Webhooks**: Dodo → `https://<api>/api/v1/billing-webhooks/dodo`; the voice platform → `https://<api>/api/v1/voice-webhooks/platform/events`.
 6. **Monitoring**: `SENTRY_DSN` (API, worker) and `NEXT_PUBLIC_SENTRY_DSN` (web, a build argument). Nothing is sent without them, and request bodies and user PII are never attached when they are set. Point an uptime check at the API's `/health/ready` and the web app's `/login`.
 
-## 11. Running the test suites
+## 12. Running the test suites
 
 ```bash
 cd apps/api && .venv/Scripts/python -m pytest -q
@@ -337,7 +387,7 @@ cd apps/web && pnpm test
 
 The frontend's `pnpm test` runs Vitest with `--passWithNoTests`; no frontend test files exist yet, so this currently passes trivially. `.github/workflows/ci.yml` runs all three (plus a production build and lint of the frontend) on pull requests and on pushes to `master`/`main`.
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 | Symptom | Likely cause |
 | --- | --- |

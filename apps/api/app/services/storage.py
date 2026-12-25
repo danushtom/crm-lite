@@ -82,6 +82,24 @@ async def upload(*, bucket: str, path: str, data: bytes, content_type: str | Non
     return path
 
 
+async def download(*, bucket: str, path: str) -> bytes | None:
+    """One object's contents, or None when it cannot be read. For data exports, where one lost
+    file must not cost someone the rest of their copy."""
+    try:
+        response = await get_http_client().get(
+            f"{settings.storage_base_url}/object/{bucket}/{path}",
+            headers={"Authorization": f"Bearer {_service_key()}"},
+            timeout=httpx.Timeout(120.0, connect=10.0),
+        )
+    except httpx.HTTPError:
+        logger.warning("storage_download_failed bucket=%s", bucket)
+        return None
+    if response.status_code >= 400:
+        logger.warning("storage_download_failed bucket=%s status=%s", bucket, response.status_code)
+        return None
+    return response.content
+
+
 async def signed_url(*, bucket: str, path: str, filename: str | None = None) -> str | None:
     """A time-limited link to one object, or None if a link cannot be produced.
 

@@ -154,6 +154,16 @@ async def change_plan(*, subscription_id: str, plan: Plan, seats: int) -> None:
     )
 
 
+async def cancel(*, subscription_id: str) -> None:
+    """End a subscription at once. Used when its workspace is deleted, so nothing is charged for a
+    workspace that nobody can open any more."""
+    await _dodo(
+        "PATCH",
+        f"/subscriptions/{subscription_id}",
+        json={"status": "cancelled", "cancel_reason": "cancelled_by_customer"},
+    )
+
+
 async def portal_link(*, customer_id: str) -> str:
     body = await _dodo(
         "POST",

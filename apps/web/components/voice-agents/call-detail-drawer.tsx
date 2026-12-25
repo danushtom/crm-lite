@@ -111,7 +111,9 @@ export function CallDetailDrawer({ callId, trigger }: { callId: string; trigger:
                 </pre>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  No transcript yet. It arrives from the voice platform once the call ends.
+                  {call.content_deleted_at
+                    ? `Recording and transcript were deleted on ${formatDateTime(call.content_deleted_at)}, as your workspace only keeps them for so long.`
+                    : "No transcript yet. It arrives from the voice platform once the call ends."}
                 </p>
               )}
             </section>

@@ -36,5 +36,13 @@ class WorkerSettings(BaseSettings):
     #: Storage to rebuild the vector index.
     voice_kb_bucket: str = Field(default="voice-agent-docs", validation_alias="VOICE_KB_BUCKET")
 
+    # --- Deleting what lives elsewhere (privacy_jobs.py) -------------------
+    #: These three mirror apps/api as well: files, recordings and agents are deleted from here.
+    proposals_bucket: str = Field(default="proposals", validation_alias="PROPOSALS_BUCKET")
+    voice_platform_api_key: str = Field(default="", validation_alias="VOICE_PLATFORM_API_KEY")
+    voice_platform_api_base: str = Field(
+        default="https://api.vapi.ai", validation_alias="VOICE_PLATFORM_API_BASE"
+    )
+
 
 ENV = WorkerSettings()

@@ -79,7 +79,9 @@ async def list_roles(db: DbDep) -> list[Role]:
             "order": "created_at.asc,id.asc",
         },
     )
-    users_result = await db.select("users", params={"select": "role_id"})
+    users_result = await db.select(
+        "users", params={"select": "role_id", "deleted_at": "is.null"}
+    )
     user_counts: Counter[str] = Counter(u["role_id"] for u in users_result.rows)
     return [_role_from_row(row, user_counts) for row in roles_result.rows]
 

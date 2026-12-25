@@ -15,7 +15,7 @@ export function AuthShell({
   footer?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[hsl(var(--canvas))] p-4">
+    <div className="grid min-h-screen grid-rows-[1fr_auto] items-center justify-items-center gap-4 bg-[hsl(var(--canvas))] p-4">
       <Card className="w-full max-w-md rounded-2xl shadow-[0_8px_40px_-16px_rgba(15,23,42,0.18)] animate-in fade-in slide-in-from-bottom-2 duration-500">
         <CardHeader className="space-y-1">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Dracara Growth OS</p>
@@ -27,6 +27,11 @@ export function AuthShell({
           {footer ? <div className="mt-6 text-center text-sm text-muted-foreground">{footer}</div> : null}
         </CardContent>
       </Card>
+      <nav aria-label="Legal" className="flex gap-4 text-xs text-muted-foreground">
+        <Link href="/legal/terms" className="underline-offset-4 hover:text-foreground hover:underline">Terms</Link>
+        <Link href="/legal/privacy" className="underline-offset-4 hover:text-foreground hover:underline">Privacy</Link>
+        <Link href="/legal/contact" className="underline-offset-4 hover:text-foreground hover:underline">Contact</Link>
+      </nav>
     </div>
   );
 }

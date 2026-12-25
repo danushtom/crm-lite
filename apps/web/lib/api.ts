@@ -118,6 +118,32 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return (await res.json()) as T;
 }
 
+/** Call one of the few endpoints that are for everyone, such as the terms. Sends no token. */
+export async function apiPublic<T>(path: string): Promise<T> {
+  const res = await fetch(`${apiOrigin()}${API_VERSION_PREFIX}${path}`);
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as T;
+}
+
+/** Have the browser save a file from the API. A plain link would arrive there without a token. */
+export async function apiDownload(path: string): Promise<void> {
+  const {
+    data: { session },
+  } = await createClient().auth.getSession();
+  const res = await fetch(`${apiOrigin()}${API_VERSION_PREFIX}${path}`, {
+    headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : undefined,
+  });
+  if (!res.ok) throw await toApiError(res);
+  // The name is not readable across origins unless the API allows it, hence the fallback.
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "dracara-export.zip";
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 /**
  * Call a server-sent-events endpoint, yielding each parsed `data:` frame.
  *

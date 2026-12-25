@@ -235,6 +235,10 @@ class Call(CallSummary):
     transcript: str | None = None
     summary: str | None = None
     suggested_next_action: str | None = None
+    content_deleted_at: datetime | None = Field(
+        default=None,
+        description="When recording and transcript were deleted, after the workspace's own limit.",
+    )
     script_snapshot: dict[str, Any] | None = Field(
         default=None,
         description="The agent's script and data-access policy as they were when this call was "

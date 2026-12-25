@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query, Response, status
 
 from app.api.deps import CurrentUserDep, DbDep
 from app.core.concurrency import IfMatchDep, set_etag, soft_delete_guarded, update_guarded
+from app.core.errors import UnprocessableError
 from app.core.pagination import Page, PageParamsDep
 from app.core.search import contains_pattern
 from app.schemas.common import AUTH_RESPONSES, ERROR_RESPONSES
@@ -101,9 +102,15 @@ async def update_contact(
     if validated.get("ai_call_consent") is True:
         validated["ai_call_consent_at"] = datetime.now(timezone.utc).isoformat()
         validated["ai_call_consent_recorded_by"] = user.sub
+        if not validated.get("ai_call_consent_source"):
+            raise UnprocessableError(
+                "Say how this contact agreed to AI calls", code="consent_source_missing"
+            )
     elif validated.get("ai_call_consent") is False:
         validated["ai_call_consent_at"] = None
         validated["ai_call_consent_recorded_by"] = None
+        validated["ai_call_consent_source"] = None
+        validated["ai_call_consent_note"] = None
     row = await update_guarded(
         db,
         "contacts",

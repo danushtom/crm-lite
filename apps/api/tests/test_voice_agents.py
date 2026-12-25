@@ -7,6 +7,10 @@ check that must happen before a real (billable, regulated) phone call is placed.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
+import pytest
+
 from app.core.config import API_V1_PREFIX as V1
 from app.core.config import settings
 from tests.conftest import FakeResult
@@ -259,6 +263,81 @@ def test_an_admin_can_acknowledge_compliance(authed_client, fake_db, test_user):
 
 # --- Outbound call placement: the consent gate --------------------------------------
 
+#: A San Francisco number whose owner agreed in writing.
+CALLABLE = {
+    "phone": "+1 (415) 555-0123",
+    "ai_call_consent": True,
+    "ai_call_consent_source": "written",
+    "timezone": None,
+}
+#: Noon in San Francisco, which is half past midnight in India.
+NOON_IN_SAN_FRANCISCO = datetime(2026, 12, 25, 20, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _daytime(monkeypatch):
+    """Calls depend on the time of day where the contact is. Tests must not."""
+    monkeypatch.setattr("app.services.call_rules._now", lambda: NOON_IN_SAN_FRANCISCO)
+
+
+def _ready_to_call(fake_db, test_user, contact, organization=None):
+    as_admin(fake_db, test_user)
+    fake_db.responses["GET organizations"] = FakeResult({**ORG_ACKED, **(organization or {})})
+    fake_db.responses["GET voice_agents"] = FakeResult(VOICE_AGENT_ROW)
+    fake_db.responses["GET contacts"] = FakeResult(contact)
+    fake_db.responses["GET phone_numbers"] = FakeResult({"e164_number": "+15550001111"})
+    fake_db.responses["POST calls"] = FakeResult({"id": "call-1", **CALL_ROW})
+    fake_db.responses["PATCH calls"] = FakeResult({"id": "call-1", **CALL_ROW})
+
+
+@pytest.mark.parametrize(
+    ("contact", "organization", "code"),
+    [
+        ({"ai_call_consent_source": None}, None, "consent_source_missing"),
+        ({"phone": "+91 98450 00000"}, None, "outside_calling_hours"),
+        # A number says one thing, but the contact is known to be somewhere else.
+        ({"timezone": "Asia/Tokyo"}, None, "outside_calling_hours"),
+        # The workspace's own, tighter hours.
+        ({}, {"ai_call_hours_start": 14, "ai_call_hours_end": 16}, "outside_calling_hours"),
+        # It is noon on the west coast, but this number can be anywhere in North America, and in
+        # some of it the day has not begun.
+        ({"phone": "+1 800 555 0123"}, {"ai_call_hours_start": 11}, "outside_calling_hours"),
+        ({"phone": "+870 773 111 222"}, None, "unknown_timezone"),
+        ({"phone": "98450 00000"}, None, "invalid_phone_number"),
+        ({"phone": "+91 12"}, None, "invalid_phone_number"),
+    ],
+)
+def test_nobody_is_called_when_it_would_be_against_the_rules(
+    authed_client, fake_db, test_user, monkeypatch, contact, organization, code
+):
+    async def never(**_kwargs):
+        raise AssertionError("the call was placed")
+
+    monkeypatch.setattr("app.services.voice_platform.place_outbound_call", never)
+    _ready_to_call(fake_db, test_user, {**CALLABLE, **contact}, organization)
+
+    response = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "contact-1"})
+
+    assert response.json()["code"] == code, response.text
+    assert response.status_code in (403, 409, 422)
+    assert not [c for c in fake_db.calls if c[0] == "POST" and c[1] == "calls"]
+
+
+def test_a_call_that_is_allowed_goes_to_the_full_number(authed_client, fake_db, test_user, monkeypatch):
+    dialled = []
+
+    async def place(**kwargs):
+        dialled.append(kwargs["to_number"])
+        return "provider-call-1"
+
+    monkeypatch.setattr("app.services.voice_platform.place_outbound_call", place)
+    _ready_to_call(fake_db, test_user, CALLABLE)
+
+    response = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "contact-1"})
+
+    assert response.status_code == 202, response.text
+    assert dialled == ["+14155550123"]
+
 
 def test_a_non_admin_cannot_place_a_call(authed_client, fake_db, test_user):
     as_agent(fake_db, test_user)
@@ -301,7 +380,7 @@ def test_an_outbound_call_requires_the_contact_to_have_a_phone_number(authed_cli
     as_admin(fake_db, test_user)
     fake_db.responses["GET organizations"] = FakeResult(ORG_ACKED)
     fake_db.responses["GET voice_agents"] = FakeResult(VOICE_AGENT_ROW)
-    fake_db.responses["GET contacts"] = FakeResult({"phone": None, "ai_call_consent": True})
+    fake_db.responses["GET contacts"] = FakeResult({**CALLABLE, "phone": None})
     fake_db.responses["GET phone_numbers"] = FakeResult({"e164_number": "+15550001111"})
 
     response = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "contact-1"})
@@ -318,7 +397,7 @@ def test_a_lead_id_from_another_organization_is_rejected(authed_client, fake_db,
     as_admin(fake_db, test_user)
     fake_db.responses["GET organizations"] = FakeResult(ORG_ACKED)
     fake_db.responses["GET voice_agents"] = FakeResult(VOICE_AGENT_ROW)
-    fake_db.responses["GET contacts"] = FakeResult({"phone": "+15551234567", "ai_call_consent": True})
+    fake_db.responses["GET contacts"] = FakeResult(CALLABLE)
     fake_db.responses["GET phone_numbers"] = FakeResult({"e164_number": "+15550001111"})
     fake_db.responses["GET leads"] = FakeResult(None)  # not visible to this org under RLS
 
@@ -335,7 +414,7 @@ def test_a_platform_failure_marks_the_call_failed_not_stuck_queued(authed_client
     as_admin(fake_db, test_user)
     fake_db.responses["GET organizations"] = FakeResult(ORG_ACKED)
     fake_db.responses["GET voice_agents"] = FakeResult(VOICE_AGENT_ROW)
-    fake_db.responses["GET contacts"] = FakeResult({"phone": "+15551234567", "ai_call_consent": True})
+    fake_db.responses["GET contacts"] = FakeResult(CALLABLE)
     fake_db.responses["GET phone_numbers"] = FakeResult({"e164_number": "+15550001111"})
     fake_db.responses["POST calls"] = FakeResult({"id": "call-1", "organization_id": "org-1"})
 
@@ -573,7 +652,7 @@ def test_an_outbound_call_records_the_script_it_was_placed_with(
     fake_db.responses["GET voice_agents"] = FakeResult(
         _agent_row(script={"goal": "book_meeting", "closing": "Book it."}, persona_name="Maya")
     )
-    fake_db.responses["GET contacts"] = FakeResult({"phone": "+14155550123", "ai_call_consent": True})
+    fake_db.responses["GET contacts"] = FakeResult(CALLABLE)
     fake_db.responses["GET phone_numbers"] = FakeResult({"e164_number": "+14155550100"})
     fake_db.responses["POST calls"] = FakeResult({"id": "call-1", **CALL_ROW})
     fake_db.responses["PATCH calls"] = FakeResult({"id": "call-1", **CALL_ROW})

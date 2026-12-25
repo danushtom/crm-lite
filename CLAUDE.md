@@ -39,6 +39,9 @@ pnpm --filter web lint
 # Shared AI package (installed into both venvs via -e; run its tests from either)
 apps/api/.venv/Scripts/python -m pytest packages/ai/tests -q
 
+# What the legal_safety migration promises, on a Postgres in memory (never on a real one)
+npm install --no-save --prefix supabase/tests @electric-sql/pglite && node supabase/tests/legal_safety.mjs
+
 # Database migrations
 supabase db push --dry-run    # review before applying
 supabase db push              # migrations are forward-only: fix a mistake with a new one, never by editing an applied file
@@ -75,6 +78,12 @@ Outbound calling has two independent gates before a call is placed: a per-contac
 **An agent's behaviour is compiled, never client-written.** `voice_agents.script` (structured JSONB: goal, opening, talking points, questions, objections, must/never, closing, tone) is the source of truth; `system_prompt` is the output of `dracara_ai.voice_script.compile_prompt()` and is not writable through the API. `HARD_RULES` is emitted *after* the client's own words and introduced as overriding them, which is what stops a creative script removing "say you are an AI if asked" or "never quote a price you cannot look up". The "what you can do" section is generated from the same enabled-tool set that is declared to the platform, so the prompt can never offer a tool the agent does not have. Add a new goal/tone/tool/lead field in `voice_script.py` only — the API's schemas build their `Literal`s from those dicts, and the UI's labels key off them.
 
 **`voice_agents.data_access` is enforced in the dispatcher, not in the tool declarations.** `voice_tools.dispatch()` reads the policy from the agent row that the *resolved call row* points at (never from the payload, same rule as `organization_id`) and refuses a disabled tool before it does any work. Filtering `TOOL_DEFINITIONS` in `voice_platform` is usability, not security: a tool call can arrive for a tool that was never declared. `get_lead_context` is additionally filtered field-by-field against `data_access.lead_fields`, and reads only the tables a chosen field needs. `ALWAYS_ON_TOOLS` (`check_consent`, `log_call_outcome`) are deliberately not an organization's choice — an agent that cannot check consent would call people who refused.
+
+### Deleting is real, and new functions are public by default
+
+`20261225000000_legal_safety.sql` holds terms, consent, account and workspace deletion, and retention. Three rules follow from it. A new table with an `organization_id` must be added to `purge_organization()`, and one that names a person to `forget_user()`; `supabase/tests/legal_safety.mjs` fails if a deleted workspace leaves rows behind. Whatever lives outside Postgres (files, vectors, recordings) is noted in `erasures` in the same transaction and deleted by `apps/worker/privacy_jobs.py`. And the default privileges grant EXECUTE on every new function to `anon` and `authenticated`: a `SECURITY DEFINER` function that changes data needs its own `REVOKE`.
+
+The texts in `apps/api/app/legal_texts` make promises about what the code does. When a feature sends data somewhere new or keeps it longer, change them in the same commit, add the company to `helpers()` in `app/services/legal.py`, and raise `LEGAL_VERSION`'s default.
 
 ### FastAPI route registration order matters
 

@@ -1896,6 +1896,18 @@ Call metadata is not a top-level field on a call; it belongs under assistantOver
 Each is now pinned by a test in tests/test_voice_platform.py and tests/test_voice_webhooks.py. These remain claims about someone else's API rather than observations of it: the integration still has not placed a real call, which needs a Vapi key, Twilio credentials and a publicly reachable API.
 
 
+23.14 Terms, deletion, consent and retention
+What the law asks of a product that holds people's data and phones them (SETUP.md section 10 is the operator's guide, 20261225000000_legal_safety.sql the database side).
+Terms. The API renders the terms, privacy policy and data processing agreement from app/legal_texts with the operator's details, and names only the companies that are configured. GET /legal is public. Who agreed to which version is in legal_acceptances (written by handle_new_user() at signup, by POST /legal/agree later), and every wording ever shown is in legal_texts. The web app stands still behind TermsGate until someone has agreed, but not when the check itself fails.
+Accounts. Half of the schema names a user, so a deleted user's row stays without anything that makes it a person. The foreign key from users to auth.users is gone: a trigger on auth.users calls forget_user() instead, in the same transaction, whoever deletes the sign-in. Work goes to the longest-serving admin; events from the person's own Google Calendar are deleted. users.is_active can now only be changed by an admin.
+Workspaces. close_organization() locks everyone out at once (through is_active, the existing chokepoint), after the API has cancelled the plan. The worker then calls purge_organization(), which refuses any organization that was not closed first.
+Deleting elsewhere. Files, recordings, assistants, vectors and sign-ins are noted in erasures in the transaction that deletes the rows, and carried out by the worker until each has succeeded. Triggers on proposals and voice_agent_documents cover every way of deleting those.
+Retention. expire_call_content() applies organizations.call_retention_days (180 for new organizations, NULL for older ones until an admin decides). purge_deleted_records() erases soft-deleted records after 30 days, with their audit entries, and anonymises their calls. prune_history() drops audit entries after two years and notifications after 180 days.
+AI calls. Consent now needs a source, enforced by a trigger because the RLS policies let the browser write contacts directly. A refusal on the phone sets ai_call_opted_out_at, and a later consent then needs a note. Contacts whose consent predates this are not called until someone adds how it was given. place_outbound_call() refuses outside the workspace's hours in every time zone the number can belong to (phonenumbers), or in contacts.timezone when set, and when neither is known. The limits of 8:00 and 21:00 are a check constraint.
+Service-role functions. The initial schema's default privileges grant EXECUTE on every new function to anon and authenticated, so each of these is revoked by name at the end of the migration. supabase/tests/legal_safety.mjs proves that, and everything above, on a Postgres in memory.
+Not verified against the live services: deleting calls and assistants at Vapi, and cancelling at Dodo. Both follow the providers' current documentation.
+
+
 23.5 What in this document is now stale
 Section
 Why it's stale

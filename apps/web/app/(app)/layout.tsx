@@ -1,4 +1,5 @@
 import { AppShell } from "@/components/layout/app-shell";
+import { TermsGate } from "@/components/legal/terms-gate";
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 
@@ -12,5 +13,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     redirect("/login");
   }
 
-  return <AppShell user={{ email: user.email ?? "", id: user.id }}>{children}</AppShell>;
+  return (
+    <TermsGate email={user.email ?? ""}>
+      <AppShell user={{ email: user.email ?? "", id: user.id }}>{children}</AppShell>
+    </TermsGate>
+  );
 }

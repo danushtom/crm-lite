@@ -229,7 +229,9 @@ async def _handle_tool_calls(
             except ValueError:
                 logger.warning("voice_tool_arguments_unparsable tool=%s", tool_name)
                 arguments = {}
-        arguments.setdefault("call_id", call_id)
+        # Always the call this event is about. A model that makes one up would otherwise record
+        # the outcome, or a wish not to be called again, nowhere or on someone else's call.
+        arguments["call_id"] = call_id
         try:
             result = await dispatch_tool(
                 tool_name, org_id, arguments, admin_db, voice_agent_id=voice_agent_id

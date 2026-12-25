@@ -9,12 +9,16 @@ description = "LLM client, embeddings, vector store and LangGraph workflows, sha
 requires-python = ">=3.12"
 dependencies = [
   "openai>=1.59.0",
-  "langgraph>=0.2.60",
+  "langgraph>=1.2.14",
+  # These two come with langgraph. Older versions of them use orjson, which has security holes
+  # that nobody has fixed; newer ones use a repaired copy of it.
+  "langgraph-sdk>=0.4.16",
+  "langsmith>=0.17.0",
   "langchain-core>=0.3.28",
   "qdrant-client>=1.12.1",
   "pydantic>=2.10.5",
   "pydantic-settings>=2.7.0",
-  "pypdf>=5.1.0",
+  "pypdf>=7.2.0",
   "python-docx>=1.1.2",
 ]
 

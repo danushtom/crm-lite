@@ -29,6 +29,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   PhoneCall,
+  Scale,
   Settings,
   Target,
   Users,
@@ -198,6 +199,9 @@ export function AppShell({
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => router.push("/agents")}>
           <Users className="h-4 w-4" /> Team members
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => router.push("/legal/terms")}>
+          <Scale className="h-4 w-4" /> Terms and privacy
         </DropdownMenuItem>
         <DropdownMenuItem disabled={leaving} onSelect={() => void signOut()}>
           <LogOut className="h-4 w-4" /> Sign out

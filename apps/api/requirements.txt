@@ -3,15 +3,17 @@ uvicorn[standard]>=0.34.0
 pydantic>=2.10.5
 pydantic-settings>=2.7.0
 email-validator>=2.2.0
-PyJWT[crypto]>=2.10.1
+PyJWT[crypto]>=2.15.0
 httpx>=0.28.1
+# Where a phone number is, to know what time it is there before an AI calls it.
+phonenumbers>=9.0.40
 python-multipart>=0.0.20
 cryptography>=44.0.0
 slowapi>=0.1.9
 # Shared rate-limit storage (RATE_LIMIT_STORAGE_URI=redis://...), so limits hold across replicas.
 redis>=5.2.0
 # Error monitoring; inert unless SENTRY_DSN is set.
-sentry-sdk[fastapi]>=2.19.0
+sentry-sdk[fastapi]>=2.19.0,<3
 # IANA timezone database. Windows ships none, and slim container images often omit it,
 # so zoneinfo cannot resolve 'Asia/Kolkata' without this.
 tzdata>=2024.2
@@ -27,6 +29,12 @@ tzdata>=2024.2
 # workspace for the same reason: a prompt that exists in two copies drifts silently.
 # Brings openai, langgraph, langchain-core, qdrant-client, pypdf and python-docx with it.
 -e ../../packages/ai
+
+# Not used directly. Older versions of these, which other packages bring along, have known
+# security holes.
+certifi>=2026.10.18
+dnspython>=2.9.2
+urllib3>=2.8.1
 
 # Testing
 pytest>=8.3.4
