@@ -1,4 +1,4 @@
-# Dracara Growth OS — Worker
+# CRM Lite — Worker
 
 A Celery worker running scheduled background jobs against Supabase with the service-role key. It has no per-request user token — every job acts with full database access and is responsible for its own tenant scoping, unlike the API, which relies on row-level security as the calling user.
 
@@ -19,7 +19,8 @@ Defined in `worker_app.py`'s `beat_schedule`:
 | `post_meeting_prompt` | Every 5 minutes | Notifies a meeting's owner to capture its outcome once the meeting has ended. |
 | `overdue_escalation` | 09:00 daily | Notifies a task's owner, and that organization's admins, about tasks past their due date. |
 | `daily_brief` | 08:00 daily | Emails a single configured address a summary of the day's follow-ups, via Resend. |
-| `stale_call_reconciliation` | Every 10 minutes | Marks an AI voice call `failed` if it has sat in `queued`/`ringing`/`in_progress` for over an hour — the safety net for a voice-platform webhook that never arrived. |
+| `call_queue` | Every minute | Has the API ring whoever waits for a call (after a form, or on a list), and end calls whose report got lost. |
+| `report_call_usage` | Every 5 minutes | Reports the minutes of AI calls to Dodo Payments, each call once. |
 
 Every job that writes an in-app notification goes through `insert_notification()` in `supabase_admin.py`, which uses a `dedupe_key` and a unique index on that column to make re-running a job idempotent — a job that fires twice for the same event does not double-notify anyone.
 

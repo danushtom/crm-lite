@@ -39,6 +39,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { Logo } from "@/components/shared/logo";
 import { PlanBanner } from "@/components/billing/plan-banner";
 import { AppTopBar, GlobalSearch, pageTitle } from "@/components/layout/app-top-bar";
 import { NotificationBell } from "@/components/layout/notification-bell";
@@ -234,11 +235,14 @@ export function AppShell({
       >
         <div className="flex h-14 shrink-0 items-center gap-2 overflow-hidden border-b border-border px-3">
           {collapsed ? null : (
-            <Link href="/dashboard" className="min-w-0 flex-1 whitespace-nowrap pl-2 animate-in fade-in duration-300">
-              <span className="block text-[15px] font-semibold leading-tight tracking-tight text-[#0A1128] dark:text-foreground">
-                Dracara
+            <Link href="/dashboard" className="flex min-w-0 flex-1 items-center gap-2.5 whitespace-nowrap pl-1.5 animate-in fade-in duration-300">
+              <Logo className="h-8 w-8 shrink-0" />
+              <span>
+                <span className="block text-[15px] font-semibold leading-tight tracking-tight text-[#0A1128] dark:text-foreground">
+                  CRM Lite
+                </span>
+                <span className="block text-[11px] font-medium text-muted-foreground">by Dracara</span>
               </span>
-              <span className="block text-[11px] font-medium text-muted-foreground">Growth OS</span>
             </Link>
           )}
           <Button
@@ -279,7 +283,7 @@ export function AppShell({
                 </Button>
               </SheetTrigger>
               <SheetContent side="left" className="flex w-72 flex-col gap-3 p-3">
-                <SheetTitle className="px-2 pt-2 text-base">Dracara</SheetTitle>
+                <SheetTitle className="flex items-center gap-2.5 px-2 pt-2 text-base"><Logo className="h-7 w-7" /> CRM Lite</SheetTitle>
                 <SheetDescription className="sr-only">Go to a part of the app</SheetDescription>
                 {workspace(false)}
                 <div className="flex-1 overflow-y-auto">

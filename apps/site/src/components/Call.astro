@@ -1,0 +1,17 @@
+---
+// A phone call that an AI agent takes, line by line. An example, and marked as one.
+const lines = [
+  { who: "Maya, AI agent", text: "Verma Studio, this is Maya, the AI assistant. This call may be recorded. How can I help?", agent: true },
+  { who: "Ravi", text: "We need a booking system for two depots. Do you build that sort of thing?" },
+  { who: "Maya, AI agent", text: "We do. When would you like it to go live, and who else decides on it?", agent: true },
+  { who: "Ravi", text: "By spring. Just me and our CFO." },
+  { who: "Maya, AI agent", text: "Then let's get you both on a call with Asha. Thursday at ten?", agent: true },
+  { who: "Ravi", text: "Perfect." },
+];
+const wave = [10, 22, 14, 30, 18, 38, 24, 44, 28, 36, 16, 30, 42, 20, 34, 12, 26, 40, 22, 32, 14, 24, 36, 18, 28, 12];
+---
+<div class="phone" role="group" aria-label="An example call">
+  <div class="line"><span class="dot"></span><b>Incoming call</b><span>Tuesday, 18:42</span><i class="wave" aria-hidden="true">{wave.map((h, i) => <s style={`height: ${h}px; --i: ${i}`}></s>)}</i></div>
+  <dl>{lines.map((l, i) => <div class:list={[l.agent && "agent"]} style={`--i: ${i}`}><dt>{l.who}</dt><dd>{l.text}</dd></div>)}</dl>
+  <ul style={`--i: ${lines.length}`}><li><b>Qualified</b>Booking system, two depots</li><li><b>Meeting booked</b>Thursday, 10:00</li><li><b>Notes written</b>In the CRM already</li></ul>
+</div>

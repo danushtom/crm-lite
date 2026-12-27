@@ -55,7 +55,9 @@ def _run(coro: Any) -> Any:
 ORG_FILTER_CHUNK = 100
 
 
-def _entitled_org_filters(sb: SupabaseAdmin, feature: str) -> list[dict[str, str]]:
+def _entitled_org_filters(
+    sb: SupabaseAdmin, feature: str, seat_filter: dict[str, str] | None = None
+) -> list[dict[str, str]]:
     """PostgREST filters restricting a scan to organizations whose plan includes ``feature``.
 
     Pushed into the query rather than applied to its results on purpose: expired trials only
@@ -67,6 +69,9 @@ def _entitled_org_filters(sb: SupabaseAdmin, feature: str) -> list[dict[str, str
     set up, the same fail-open rule as the API's plan gate -- and ``[]`` when rows exist but
     none are entitled. The entitled set is naturally bounded by live customers (paying, or in
     an unexpired trial), so the chunked list stays small.
+
+    ``seat_filter`` narrows the scan further, to people with an AI seat. It is left out for
+    organizations on trial, where everyone has AI.
     """
     rows: list[dict[str, Any]] = []
     page = 1000
@@ -86,19 +91,33 @@ def _entitled_org_filters(sb: SupabaseAdmin, feature: str) -> list[dict[str, str
             break
     if not rows:
         return [{}]
-    allowed = [r["organization_id"] for r in rows if entitlements(r).has(feature)]
+    paid: list[str] = []
+    trial: list[str] = []
+    for r in rows:
+        ent = entitlements(r)
+        if ent.has(feature):
+            (trial if ent.access == "trial" else paid).append(r["organization_id"])
+    if not seat_filter:
+        paid, trial = paid + trial, []
     return [
-        {"organization_id": f"in.({','.join(allowed[i:i + ORG_FILTER_CHUNK])})"}
-        for i in range(0, len(allowed), ORG_FILTER_CHUNK)
+        {"organization_id": f"in.({','.join(group[i:i + ORG_FILTER_CHUNK])})", **narrowed}
+        for group, narrowed in ((paid, seat_filter or {}), (trial, {}))
+        for i in range(0, len(group), ORG_FILTER_CHUNK)
     ]
 
 
 def _scan(
-    sb: SupabaseAdmin, path: str, params: dict[str, str], *, feature: str, limit: int
+    sb: SupabaseAdmin,
+    path: str,
+    params: dict[str, str],
+    *,
+    feature: str,
+    limit: int,
+    seat_filter: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Up to ``limit`` rows from ``path`` belonging to organizations entitled to ``feature``."""
     rows: list[dict[str, Any]] = []
-    for org_filter in _entitled_org_filters(sb, feature):
+    for org_filter in _entitled_org_filters(sb, feature, seat_filter):
         remaining = limit - len(rows)
         if remaining <= 0:
             break
@@ -131,8 +150,7 @@ def run_call_notes() -> str:
     """Turn finished call transcripts into a summary, action items and a follow-up date.
 
     Polling rather than webhook-driven: the voice platform is waiting on the webhook's response,
-    and a model call would blow its timeout. The same reasoning, and the same shape, as
-    ``stale_call_reconciliation``.
+    and a model call would blow its timeout.
     """
     if not ENV.ai_enabled:
         return "skip:ai_disabled"
@@ -326,7 +344,7 @@ def run_deal_health() -> str:
         {
             "select": "id,organization_id,owner_id,lead_id,title,stage,quoted_value,currency,"
             "priority_score,score_override,updated_at,created_at,"
-            "leads(companies(name))",
+            "leads(companies(name)),users!opportunities_owner_id_fkey!inner(has_ai_seat)",
             "status": "eq.active",
             "deleted_at": "is.null",
             "created_at": f"gte.{cutoff}",
@@ -334,6 +352,8 @@ def run_deal_health() -> str:
         },
         feature=FEATURE_AI,
         limit=500,
+        # A deal is looked at for its owner, so it takes an owner who has AI.
+        seat_filter={"users.has_ai_seat": "is.true"},
     )
 
     assessed = 0

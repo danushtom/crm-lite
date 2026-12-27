@@ -26,18 +26,32 @@ _NOTIFICATION_BY_STATUS = {
 
 
 async def finalize_call(admin_db: SupabaseAdminClient, call: dict[str, Any]) -> None:
-    """`call` is the full, just-updated `calls` row (organization_id already resolved)."""
+    """`call` is the full, just-updated `calls` row (organization_id already resolved).
+
+    Only phone.finish() calls this, which makes sure that it happens once for each call."""
     call_id = call["id"]
     lead_id = call.get("lead_id")
     status = call.get("status")
 
     if lead_id:
+        said = call.get("summary") or call.get("outcome") or f"AI call {status}"
+        offers = await admin_db.select(
+            "call_offers",
+            params={
+                "select": "item,currency,our_offer",
+                "call_id": f"eq.{call_id}",
+                "result": "eq.agreed",
+                "order": "created_at.asc,id.asc",
+            },
+        )
+        for offer in offers.rows:
+            said += f"\nAgreed: {offer['item']} for {offer['currency']} {float(offer['our_offer']):,.2f}"
         await admin_db.insert(
             "activities",
             {
                 "lead_id": lead_id,
                 "type": "call",
-                "description": call.get("summary") or f"AI call {status}",
+                "description": said,
                 "outcome": call.get("outcome"),
                 "actor_type": "system",
                 "performed_by": None,

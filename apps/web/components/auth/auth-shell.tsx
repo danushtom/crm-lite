@@ -18,7 +18,7 @@ export function AuthShell({
     <div className="grid min-h-screen grid-rows-[1fr_auto] items-center justify-items-center gap-4 bg-[hsl(var(--canvas))] p-4">
       <Card className="w-full max-w-md rounded-2xl shadow-[0_8px_40px_-16px_rgba(15,23,42,0.18)] animate-in fade-in slide-in-from-bottom-2 duration-500">
         <CardHeader className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Dracara Growth OS</p>
+          <p className="flex items-center gap-2.5 pb-2 text-sm font-semibold text-foreground"><Logo className="h-8 w-8" /> CRM Lite <span className="font-normal text-muted-foreground">by Dracara</span></p>
           {title ? <CardTitle className="text-2xl font-semibold tracking-tight">{title}</CardTitle> : null}
           {description ? <CardDescription>{description}</CardDescription> : null}
         </CardHeader>
@@ -93,4 +93,5 @@ export function Field({
       {children}
     </div>
   );
-}
+}import { Logo } from "@/components/shared/logo";
+

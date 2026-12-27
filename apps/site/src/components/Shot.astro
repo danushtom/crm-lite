@@ -1,0 +1,20 @@
+---
+// A picture of the product in a thin frame, or a short film of it. Films are in public/clips, each
+// with its first picture beside it. They play while they are on the screen, without sound.
+import { Image } from "astro:assets";
+interface Props { src: ImageMetadata; alt: string; clip?: string; note?: string; first?: boolean; sizes?: string; class?: string }
+const { src, alt, clip, note, first = false, sizes = "(max-width: 900px) 94vw, 720px", class: extra } = Astro.props;
+---
+{clip ? (
+  <figure class:list={["film", extra]}>
+    <div class="shot" data-film>
+      <video src={`/clips/${clip}.mp4`} poster={`/clips/${clip}.webp`} width="1600" height="1000" aria-label={alt} preload="none" muted loop playsinline controls />
+      <button type="button" data-play aria-label="Stop the film" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="stop" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /><path class="go" d="M8 4.5v15l12-7.5z" /></svg></button>
+    </div>
+    {note && <figcaption class="note">{note}</figcaption>}
+  </figure>
+) : (
+  <div class:list={["shot", extra]}>
+    <Image src={src} alt={alt} widths={[480, 800, 1200, 1800, 2560]} sizes={sizes} quality={82} loading={first ? "eager" : "lazy"} fetchpriority={first ? "high" : undefined} />
+  </div>
+)}

@@ -17,6 +17,7 @@ from typing import Any
 from app.db.supabase import SupabaseClient
 from app.domain.attribution import derive_lead_source
 from app.schemas.lead_capture import LeadCaptureSubmission
+from app.services import call_rules, phone
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ async def resolve_key(admin_db: SupabaseClient, key: str) -> dict[str, Any] | No
     result = await admin_db.select(
         "lead_capture_keys",
         params={
-            "select": "id,organization_id,owner_id,is_active",
+            "select": "id,organization_id,owner_id,is_active,call_back_agent_id",
             "key": f"eq.{key}",
             "is_active": "is.true",
         },
@@ -53,7 +54,7 @@ async def resolve_key(admin_db: SupabaseClient, key: str) -> dict[str, Any] | No
     return result.first()
 
 
-async def _resolve_owner(admin_db: SupabaseClient, organization_id: str, owner_id: str | None) -> str:
+async def resolve_owner(admin_db: SupabaseClient, organization_id: str, owner_id: str | None) -> str:
     """Who the captured lead belongs to.
 
     A key may name an owner; if it does not, or if that person has since been deactivated or
@@ -92,7 +93,7 @@ async def _resolve_owner(admin_db: SupabaseClient, organization_id: str, owner_i
     return str(row["id"])
 
 
-async def _find_or_create_company(
+async def find_or_create_company(
     admin_db: SupabaseClient, *, organization_id: str, name: str, created_by: str
 ) -> str:
     """Match an existing company by name within this organization, or create one.
@@ -122,6 +123,62 @@ async def _find_or_create_company(
     return str(created.one("Company")["id"])
 
 
+def _consent_note(submission: LeadCaptureSubmission) -> str:
+    where = f" on {submission.landing_page_url}" if submission.landing_page_url else ""
+    return f'Ticked "{submission.call_me_text}"{where}'[:500]
+
+
+async def _have_them_called(
+    admin_db: SupabaseClient,
+    *,
+    key_row: dict[str, Any],
+    submission: LeadCaptureSubmission,
+    contact_id: str,
+    lead_id: str,
+) -> None:
+    """Puts the person first in the queue of the agent chosen for this form."""
+    organization_id = str(key_row["organization_id"])
+    number = call_rules.normalize(submission.phone or "")
+    scope = {"organization_id": f"eq.{organization_id}"}
+    # The agent id on the key is checked against the organization rather than trusted.
+    agent = await admin_db.select(
+        "voice_agents",
+        params={
+            "select": "id",
+            "id": f"eq.{key_row['call_back_agent_id']}",
+            "deleted_at": "is.null",
+            **scope,
+        },
+    )
+    if agent.first() is None:
+        return
+    # Anyone can type someone else's number into a form. Whoever asked us to stop is not rung
+    # because of that; a person can look at it.
+    refused = await admin_db.select(
+        "contacts",
+        params={
+            "select": "id",
+            "phone_key": f"eq.{number[-9:].lstrip('+')}",
+            "ai_call_opted_out_at": "not.is.null",
+            "limit": "1",
+            **scope,
+        },
+    )
+    if refused.first() is not None:
+        return
+    note = "They have just filled in our form and asked for a call."
+    if submission.message:
+        note += f" They wrote: {submission.message}"
+    await phone.enqueue(
+        admin_db,
+        agent_id=str(key_row["call_back_agent_id"]),
+        contact_id=contact_id,
+        lead_id=lead_id,
+        reason="form",
+        note=note[:2000],
+    )
+
+
 async def capture(
     admin_db: SupabaseClient,
     *,
@@ -135,9 +192,9 @@ async def capture(
     click. Duplicate contacts are a review problem, not something to silently discard.
     """
     organization_id = str(key_row["organization_id"])
-    owner_id = await _resolve_owner(admin_db, organization_id, key_row.get("owner_id"))
+    owner_id = await resolve_owner(admin_db, organization_id, key_row.get("owner_id"))
 
-    company_id = await _find_or_create_company(
+    company_id = await find_or_create_company(
         admin_db,
         organization_id=organization_id,
         name=submission.company_name,
@@ -165,9 +222,17 @@ async def capture(
             "landing_page_url": submission.landing_page_url,
             "referrer_url": submission.referrer_url,
             "captured_at": now,
-            # Never set from the submission: an inbound form cannot consent someone to being
-            # cold-called by an AI. That has to be recorded by a human on the contact record.
-            "ai_call_consent": False,
+            # Filling in a form is no consent to being called by a machine. Ticking a box that says
+            # so is, and then the words next to that box are kept as the proof.
+            "ai_call_consent": submission.call_me,
+            **(
+                {
+                    "ai_call_consent_source": "web_form",
+                    "ai_call_consent_note": _consent_note(submission),
+                }
+                if submission.call_me
+                else {}
+            ),
         },
     )
     contact_id = str(contact.one("Contact")["id"])
@@ -198,6 +263,15 @@ async def capture(
                 "performed_by": None,
             },
         )
+
+    if submission.call_me and key_row.get("call_back_agent_id"):
+        try:
+            await _have_them_called(
+                admin_db, key_row=key_row, submission=submission, contact_id=contact_id, lead_id=lead_id
+            )
+        except Exception:
+            # The lead is in. Losing it over the call would be the worse of the two.
+            logger.exception("lead_capture.call_back_failed", extra={"lead_id": lead_id})
 
     await admin_db.update(
         "lead_capture_keys", {"id": f"eq.{key_row['id']}"}, {"last_used_at": now}

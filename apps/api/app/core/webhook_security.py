@@ -44,6 +44,20 @@ def verify_platform_secret(secret_header: str | None) -> bool:
     return hmac.compare_digest(secret.strip(), secret_header.strip())
 
 
+def worker_token() -> str:
+    """What the worker shows to be let in (see apps/worker/worker_app.py). Derived from the service
+    role key, which both have anyway, so that there is no further secret to set up, and so that the
+    key itself never travels."""
+    key = settings.supabase_service_role_key.strip().encode()
+    return hmac.new(key, b"crm-lite worker tick", hashlib.sha256).hexdigest()
+
+
+def verify_worker_token(token: str | None) -> bool:
+    if not settings.supabase_service_role_key or not token:
+        return False
+    return hmac.compare_digest(worker_token(), token.strip())
+
+
 #: How far a Standard Webhooks timestamp may drift from our clock before the delivery is
 #: refused. Bounds how long a captured request stays replayable.
 STANDARD_WEBHOOK_TOLERANCE_SECONDS = 5 * 60

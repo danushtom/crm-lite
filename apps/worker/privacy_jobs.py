@@ -103,6 +103,7 @@ def _handlers() -> dict[str, Callable[[str], None]]:
         "voice_document": _file(ENV.voice_kb_bucket),
         "voice_call": _voice("call"),
         "voice_assistant": _voice("assistant"),
+        "voice_number": _voice("phone-number"),
         "vectors": _vectors,
         "auth_user": _sign_in,
     }

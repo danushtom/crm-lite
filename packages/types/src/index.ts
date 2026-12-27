@@ -89,6 +89,32 @@ export interface VoiceAgentDataAccess {
   lead_fields: LeadField[];
 }
 
+export interface PriceItem {
+  name: string;
+  /** Amounts come as text, so that no cent is lost on the way. */
+  list_price: string | number;
+  /** The agent never goes below this, and is never told it. */
+  lowest_price: string | number;
+  includes: string;
+}
+
+export interface NegotiationRules {
+  enabled: boolean;
+  currency: string;
+  items: PriceItem[];
+  quote_discount_percent: number;
+  may_give: string[];
+  may_ask: string[];
+}
+
+/** Someone an admin shared an agent with. */
+export interface AgentController {
+  id: string;
+  full_name: string;
+  avatar_url: string | null;
+  has_ai_seat: boolean;
+}
+
 export interface VoiceAgent {
   id: string;
   /** Internal label in the CRM, e.g. "Inbound receptionist". */
@@ -108,6 +134,13 @@ export interface VoiceAgent {
   phone_number_id: string | null;
   disclosure_script: string;
   is_active: boolean;
+  negotiation: NegotiationRules;
+  /** Calls a month, both directions. Null: no limit of its own. */
+  monthly_call_limit: number | null;
+  handoff_number: string | null;
+  controllers: AgentController[];
+  /** Whether the person signed in may change it and call with it. */
+  can_control: boolean;
   version: number;
 }
 
@@ -140,6 +173,8 @@ export interface PhoneNumber {
   provider: string;
   provider_number_sid: string | null;
   assigned_voice_agent_id: string | null;
+  /** Whether calls to it reach the agents. */
+  connected: boolean;
 }
 
 export interface VoiceAgentDocument {
@@ -174,7 +209,38 @@ export interface CallSummary {
   created_at: string | null;
 }
 
+/** One round of haggling on a call. */
+export interface CallOffer {
+  item: string;
+  currency: string;
+  list_price: string;
+  their_offer: string | null;
+  our_offer: string | null;
+  in_return: string | null;
+  result: "countered" | "agreed" | "referred";
+}
+
+/** Someone an agent is going to call, or has called, from a form or a list. */
+export interface WaitingCall {
+  id: string;
+  contact_id: string;
+  contact_name: string;
+  reason: "form" | "list";
+  note: string | null;
+  status: "waiting" | "calling" | "done" | "skipped" | "cancelled";
+  due_at: string;
+  attempts: number;
+  detail: string | null;
+  call_id: string | null;
+}
+
+export interface CallListResult {
+  added: number;
+  skipped: { contact_id: string; full_name: string; reason: string }[];
+}
+
 export interface Call extends CallSummary {
+  offers: CallOffer[];
   recording_url: string | null;
   transcript: string | null;
   summary: string | null;
@@ -483,11 +549,28 @@ export type PlanFeature = "ai" | "voice_agents";
 export interface PlanInfo {
   id: PlanId;
   name: string;
+  /** Everyone in the workspace costs this ... */
   price_per_seat_usd: number;
+  /** ... and people with an AI seat cost this on top. */
+  ai_seat_usd: number;
   features: PlanFeature[];
   description: string;
   /** False when the server has no Dodo product configured for this plan. */
   available: boolean;
+}
+
+export interface CallUsage {
+  calls: number;
+  minutes: number;
+  cents: number;
+  trial_minutes: number;
+}
+
+export interface CallBilling {
+  cents_per_minute: number;
+  trial_minutes: number;
+  incoming: CallUsage;
+  outgoing: CallUsage;
 }
 
 export interface BillingOverview {
@@ -504,6 +587,13 @@ export interface BillingOverview {
   seats: number | null;
   seat_limit: number;
   seats_used: number;
+  ai_seats: number | null;
+  ai_seat_limit: number;
+  ai_seats_used: number;
+  /** Whether the person signed in may use AI. */
+  has_ai_seat: boolean;
+  /** This month's calls. Only for admins. */
+  calls: CallBilling | null;
   has_subscription: boolean;
   can_manage: boolean;
   configured: boolean;

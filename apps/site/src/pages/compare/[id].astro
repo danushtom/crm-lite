@@ -1,0 +1,33 @@
+---
+import { getCollection, render } from "astro:content";
+import Closing from "../../components/Closing.astro";
+import Faq from "../../components/Faq.astro";
+import Page from "../../layouts/Page.astro";
+import { brand, day, signUp } from "../../settings";
+
+export const getStaticPaths = async () => (await getCollection("compare")).map((entry) => ({ params: { id: entry.id }, props: { entry } }));
+const { entry } = Astro.props;
+const { Content } = await render(entry);
+const c = entry.data;
+const data = [{ "@type": "FAQPage", mainEntity: c.faq.map((x) => ({ "@type": "Question", name: x.q, acceptedAnswer: { "@type": "Answer", text: x.a } })) }];
+---
+<Page title={c.title} description={c.description} data={data}>
+  <header class="wrap page-head">
+    <h1>{c.headline}</h1><p class="lead-text">{c.lead}</p>
+    <div class="buttons"><a class="button" href={signUp} data-event="Start" data-where={`compare-${entry.id}`}>Start the trial</a><a class="button quiet" href="/contact" data-event="Demo" data-where={`compare-${entry.id}`}>Talk about moving</a></div>
+  </header>
+  <section class="wrap">
+    <table class="versus">
+      <thead><tr><td></td><th scope="col">{brand.name}</th><th scope="col">{c.name}</th></tr></thead>
+      <tbody>{c.rows.map((r) => <tr><th scope="row">{r.topic}</th><td data-who={brand.name}>{r.us}</td><td data-who={c.name}>{r.them}</td></tr>)}</tbody>
+    </table>
+    <p class="note" style="margin-top: 18px">{c.sources.length > 0 && <>Looked up on {day(c.checked)}: {c.sources.map((s, i) => <>{i > 0 && ", "}<a href={s.url} rel="nofollow">{s.name}</a></>)}. </>}Prices in US dollars, without tax. They change, so check before you decide. {c.trademark}</p>
+  </section>
+  <section class="band wrap"><div class="facts two-wide">
+    <div class="prose"><h2>Choose {brand.name} if</h2><ul>{c.chooseUs.map((x) => <li>{x}</li>)}</ul></div>
+    <div class="prose"><h2>Choose {c.name} if</h2><ul>{c.chooseThem.map((x) => <li>{x}</li>)}</ul></div>
+  </div></section>
+  <section class="wrap prose"><Content /></section>
+  <Faq items={c.faq} title="Before you move" />
+  <Closing title="Try it with your ten oldest deals" text="Import them from a CSV file, give each one a next step, and let nobody wait." />
+</Page>

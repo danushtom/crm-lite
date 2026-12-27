@@ -17,7 +17,7 @@ import { useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import { formatDateTime, formatDuration } from "@/lib/format";
 import { CALL_STATUS_LABEL, CALL_STATUS_TONE } from "@/lib/calls";
-import type { Call } from "@dracara/types";
+import type { Call, CallOffer } from "@dracara/types";
 
 /**
  * Read-only call detail: transcript, recording, summary and the agent's suggested next action.
@@ -96,6 +96,8 @@ export function CallDetailDrawer({ callId, trigger }: { callId: string; trigger:
               </section>
             ) : null}
 
+            {call.offers?.length ? <Offers offers={call.offers} /> : null}
+
             {call.suggested_next_action ? (
               <section className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-3">
                 <p className={fieldLabel}>Suggested next action</p>
@@ -121,6 +123,42 @@ export function CallDetailDrawer({ callId, trigger }: { callId: string; trigger:
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+const money = (amount: string | null, currency: string) =>
+  amount === null
+    ? "—"
+    : Number(amount).toLocaleString("en-US", { style: "currency", currency, maximumFractionDigits: Number(amount) % 1 ? 2 : 0 });
+
+const RESULT = {
+  countered: ["Offered", "bg-muted text-muted-foreground"],
+  agreed: ["Agreed", "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"],
+  referred: ["Yours to decide", "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"],
+} as const;
+
+/** How the price was talked about, round by round. */
+function Offers({ offers }: { offers: CallOffer[] }) {
+  return (
+    <section className="space-y-1.5">
+      <p className={fieldLabel}>Price</p>
+      <ol className="divide-y divide-border/60 rounded-lg border border-border/60">
+        {offers.map((o, i) => (
+          <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
+            <span className="min-w-0 flex-1">
+              <span className="font-medium">{o.item}</span>
+              <span className="text-muted-foreground"> · list price {money(o.list_price, o.currency)}</span>
+              {o.in_return ? <span className="block text-xs text-muted-foreground">For it: {o.in_return}</span> : null}
+            </span>
+            <span className="tabular-nums text-muted-foreground">
+              {o.their_offer && o.result !== "agreed" ? `They said ${money(o.their_offer, o.currency)}` : ""}
+            </span>
+            <span className="font-semibold tabular-nums">{money(o.our_offer, o.currency)}</span>
+            <Badge className={cn("h-5 px-2 text-[10px] font-semibold", RESULT[o.result][1])}>{RESULT[o.result][0]}</Badge>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 

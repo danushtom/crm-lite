@@ -98,9 +98,15 @@ const TIER: Record<string, string> = {
   Cold: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200",
 };
 
-export function ScoreBadge({ score }: { score: number }) {
+/** `reason` is why somebody set this score themselves. */
+export function ScoreBadge({ score, reason }: { score: number; reason?: string | null }) {
   const tier = scoreTier(score);
-  return <Badge className={cn("font-semibold", TIER[tier])}>{`${tier} · ${score}`}</Badge>;
+  return (
+    <Badge className={cn("font-semibold", TIER[tier])} title={reason ? `Set by hand: ${reason}` : undefined}>
+      {`${tier} · ${score}`}
+      {reason ? <span className="ml-1 font-normal">set by hand</span> : null}
+    </Badge>
+  );
 }
 
 /** A card with a heading, for one subject of a record. */

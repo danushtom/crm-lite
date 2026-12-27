@@ -119,6 +119,62 @@ def test_consent_is_never_granted_by_a_form_submission(authed_client, fake_db):
     assert posted(fake_db, "contacts")[0][2]["payload"]["ai_call_consent"] is False
 
 
+KEY = {"X-Capture-Key": "lck_abc"}
+BOX = "Yes, an AI assistant of Northwind may call me about this."
+CALL_ME = {**SUBMISSION, "phone": "+1 415 555 0123", "call_me": True, "call_me_text": BOX}
+
+
+def wire_call_back(fake_db):
+    wire_capture(fake_db, {**KEY_ROW, "call_back_agent_id": "va-1"})
+    fake_db.responses["GET voice_agents"] = FakeResult({"id": "va-1"})
+
+
+def queued(fake_db):
+    return [c[2]["payload"] for c in fake_db.calls if c[0] == "POST" and c[1] == "call_queue"]
+
+
+def test_whoever_asks_for_a_call_is_rung_and_their_words_are_kept(authed_client, fake_db):
+    wire_call_back(fake_db)
+
+    response = authed_client.post(CAPTURE, json={**CALL_ME, "message": "We need an app"}, headers=KEY)
+
+    assert response.status_code == 202, response.text
+    contact = [c for c in fake_db.calls if c[0] == "POST" and c[1] == "contacts"][0][2]["payload"]
+    assert (contact["ai_call_consent"], contact["ai_call_consent_source"]) == (True, "web_form")
+    assert BOX in contact["ai_call_consent_note"]
+    (entry,) = queued(fake_db)
+    assert (entry["voice_agent_id"], entry["reason"]) == ("va-1", "form")
+    assert "We need an app" in entry["note"]
+
+
+def test_a_form_without_the_box_rings_nobody(authed_client, fake_db):
+    wire_call_back(fake_db)
+    authed_client.post(CAPTURE, json={**SUBMISSION, "phone": "+1 415 555 0123"}, headers=KEY)
+    assert not queued(fake_db)
+
+
+def test_a_number_that_asked_to_be_left_alone_is_not_rung_because_of_a_form(authed_client, fake_db):
+    wire_call_back(fake_db)
+    fake_db.responses["GET contacts"] = FakeResult({"id": "someone"})
+    authed_client.post(CAPTURE, json=CALL_ME, headers=KEY)
+    assert not queued(fake_db)
+
+
+def test_asking_for_a_call_takes_a_number_and_the_words_agreed_to(authed_client, fake_db):
+    wire_call_back(fake_db)
+    for missing in ("phone", "call_me_text"):
+        body = {k: v for k, v in CALL_ME.items() if k != missing}
+        assert authed_client.post(CAPTURE, json=body, headers=KEY).status_code == 422
+
+
+def test_a_number_nobody_can_dial_still_becomes_a_lead(authed_client, fake_db):
+    wire_call_back(fake_db)
+    response = authed_client.post(CAPTURE, json={**CALL_ME, "phone": "12"}, headers=KEY)
+    assert response.status_code == 202
+    assert not queued(fake_db)
+    assert [c for c in fake_db.calls if c[0] == "POST" and c[1] == "leads"]
+
+
 def test_an_existing_company_is_reused_rather_than_duplicated(authed_client, fake_db):
     wire_capture(fake_db)
 
@@ -304,3 +360,23 @@ def test_lead_source_is_derived_from_attribution():
     assert derive_lead_source("facebook", "cpc") == "website"
     assert derive_lead_source(None, "referral") == "referral"
     assert derive_lead_source(None, None) == "other"
+
+
+def test_a_form_on_the_website_may_send_the_key(client):
+    """Browsers ask first whether another site may send this header. A no here means that no
+    form outside the app ever reaches the lead intake."""
+    from app.core.config import get_settings
+
+    origin = (get_settings().cors_origins_list or ["http://localhost:3000"])[0]
+    response = client.options(
+        CAPTURE,
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-capture-key",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+    assert "x-capture-key" in response.headers["access-control-allow-headers"].lower()

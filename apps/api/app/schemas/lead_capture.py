@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import EmailStr, Field
+from pydantic import EmailStr, Field, model_validator
 
 from app.schemas.common import APIModel, PatchModel, StrictAPIModel
 
@@ -30,6 +30,18 @@ class LeadCaptureSubmission(StrictAPIModel):
         default=None, max_length=2000, description="Whatever the form's free-text field collected."
     )
 
+    call_me: bool = Field(
+        default=False,
+        description="They ticked a box that asks for a call by an AI agent. Never tick it for them.",
+    )
+    call_me_text: str | None = Field(
+        default=None,
+        min_length=10,
+        max_length=400,
+        description="The words next to that box, word for word. Kept as the proof of their consent; "
+        "required with `call_me`, and so is `phone`.",
+    )
+
     utm_source: str | None = Field(default=None, max_length=120)
     utm_medium: str | None = Field(default=None, max_length=120)
     utm_campaign: str | None = Field(default=None, max_length=200)
@@ -37,6 +49,12 @@ class LeadCaptureSubmission(StrictAPIModel):
     utm_term: str | None = Field(default=None, max_length=200)
     landing_page_url: str | None = Field(default=None, max_length=2000)
     referrer_url: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def _a_call_needs_proof(self) -> "LeadCaptureSubmission":
+        if self.call_me and not (self.phone and self.call_me_text):
+            raise ValueError("call_me needs phone and call_me_text")
+        return self
 
 
 class LeadCaptureResult(APIModel):
@@ -59,6 +77,10 @@ class LeadCaptureKey(APIModel):
         default=None,
         description="Who captured leads are assigned to. Null means the organization's first full-access user, resolved at capture time.",
     )
+    call_back_agent_id: str | None = Field(
+        default=None,
+        description="The voice agent that rings whoever asks for a call on this form (`call_me`).",
+    )
     created_at: datetime | None = None
     last_used_at: datetime | None = Field(
         default=None, description="Last successful capture, so a dead landing page is visible."
@@ -70,6 +92,7 @@ class LeadCaptureKeyCreate(StrictAPIModel):
         min_length=1, max_length=120, description="Where this key is used, e.g. 'Meta lead form'."
     )
     owner_id: str | None = None
+    call_back_agent_id: str | None = None
 
 
 class LeadCaptureKeyUpdate(PatchModel):
@@ -78,3 +101,4 @@ class LeadCaptureKeyUpdate(PatchModel):
         default=None, description="Set false to revoke. Revoked keys stop resolving immediately."
     )
     owner_id: str | None = None
+    call_back_agent_id: str | None = None

@@ -1,0 +1,12 @@
+---
+import { getCollection } from "astro:content";
+import Closing from "../../components/Closing.astro";
+import Page from "../../layouts/Page.astro";
+import { inOrder } from "../../pages";
+const list = inOrder(await getCollection("compare"));
+---
+<Page>
+  <header class="wrap page-head"><h1>How CRM Lite compares</h1><p class="lead-text">Facts with their sources and the day we looked them up. Each page also says when the other one fits better.</p></header>
+  <section class="band wrap" style="padding-top: 0"><div class="ways">{list.map((c) => <a href={`/compare/${c.id}`}><h3>CRM Lite or {c.data.name}</h3><p>{c.data.lead}</p></a>)}</div></section>
+  <Closing />
+</Page>

@@ -28,7 +28,7 @@ const TITLE_MAP: { prefix: string; title: string }[] = [
 
 export function pageTitle(pathname: string): string {
   const hit = TITLE_MAP.find((t) => pathname === t.prefix || pathname.startsWith(t.prefix + "/"));
-  return hit?.title ?? "Dracara";
+  return hit?.title ?? "CRM Lite";
 }
 
 /** List pages that read `?q=`, and what each one searches. */

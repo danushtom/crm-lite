@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from dracara_billing import TRIAL_DAYS
+from dracara_billing import TRIAL_CALL_MINUTES, TRIAL_DAYS
 
 from app.core.config import Settings, settings
 from app.core.errors import ConflictError, NotFoundError
@@ -27,7 +27,7 @@ from app.db.supabase import SupabaseAdminClient
 
 logger = logging.getLogger(__name__)
 
-PRODUCT = "Dracara Growth OS"
+PRODUCT = "CRM Lite"
 #: Mirrors the column default in the legal_safety migration.
 DEFAULT_RETENTION_DAYS = 180
 
@@ -100,6 +100,7 @@ def _fill(text: str, config: Settings) -> str:
         "site": config.web_app_origin,
         "helpers": "\n".join(f"  - {h}" for h in helpers(config)),
         "trial_days": str(TRIAL_DAYS),
+        "trial_minutes": str(TRIAL_CALL_MINUTES),
         "retention_days": str(DEFAULT_RETENTION_DAYS),
     }
     # A single pass, so that a value containing braces is never taken for another blank.

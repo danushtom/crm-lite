@@ -15,8 +15,8 @@ const jetMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Dracara Growth OS",
-  description: "Growth OS command center for dracara.dev — leads and opportunities",
+  title: "CRM Lite",
+  description: "The CRM for software agencies, by Dracara",
 };
 
 export default function RootLayout({

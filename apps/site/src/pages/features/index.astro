@@ -1,0 +1,20 @@
+---
+import { getCollection } from "astro:content";
+import Closing from "../../components/Closing.astro";
+import Shot from "../../components/Shot.astro";
+import Page from "../../layouts/Page.astro";
+import { inOrder } from "../../pages";
+const features = inOrder(await getCollection("features"));
+---
+<Page>
+  <header class="wrap page-head"><h1>From the first ring to the handover</h1><p class="lead-text">Six parts, built for the way agencies sell: few deals, large ones, over months.</p></header>
+  {features.map((f, i) => (
+    <section class="band wrap" style="padding-top: 0">
+      <div class:list={["pair", i % 2 && "turn"]}>
+        <div class="text"><h2><a href={`/features/${f.id}`} style="color: inherit; text-decoration: none">{f.data.name}</a></h2><p class="lead-text">{f.data.lead}</p><p><a href={`/features/${f.id}`}>More about {f.data.name.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())}</a></p></div>
+        <Shot src={f.data.shot} alt={f.data.alt} clip={f.data.clip} first={i === 0} />
+      </div>
+    </section>
+  ))}
+  <Closing />
+</Page>

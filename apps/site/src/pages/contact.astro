@@ -1,0 +1,16 @@
+---
+import LeadForm from "../components/LeadForm.astro";
+import Page from "../layouts/Page.astro";
+import { company, trialDays } from "../settings";
+---
+<Page>
+  <section class="wrap page-head pair" style="align-items: start; padding-bottom: 96px">
+    <div class="text">
+      <h1>Show us your pipeline, and we show you ours</h1>
+      <p class="lead-text">Tell us what you sell and how long it takes. We walk you through CRM Lite with deals like yours.</p>
+      <div class="prose"><ul><li>Half an hour by video, with your questions first</li><li>What moving over from your sheet or CRM would take</li><li>Hear an AI agent, if you like</li></ul></div>
+      <p class="note">Rather look for yourself? The trial is open for {trialDays} days, without a card.{company.email && <> Or write to <a href={`mailto:${company.email}`}>{company.email}</a>.</>}</p>
+    </div>
+    <LeadForm form="contact" button="Ask for a demo" />
+  </section>
+</Page>

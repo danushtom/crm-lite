@@ -1,0 +1,17 @@
+---
+import { getCollection } from "astro:content";
+import LeadForm from "../../components/LeadForm.astro";
+import Shot from "../../components/Shot.astro";
+import Page from "../../layouts/Page.astro";
+
+export const getStaticPaths = async () => (await getCollection("campaigns")).map((entry) => ({ params: { id: entry.id }, props: { entry } }));
+const { entry } = Astro.props;
+const c = entry.data;
+---
+<Page title={c.title} description={c.description} bare hidden>
+  <section class="wrap page-head pair" style="align-items: start">
+    <div class="text"><h1>{c.headline}</h1><p class="lead-text">{c.lead}</p><div class="prose"><ul>{c.points.map((p) => <li>{p}</li>)}</ul></div></div>
+    <LeadForm form={`lp-${entry.id}`} topic={c.topic} button={c.button} />
+  </section>
+  <section class="open" style="padding-top: 0"><div class="stage"><div class="wrap"><Shot src={c.shot} alt={c.alt} clip={c.clip} sizes="(max-width: 1240px) 94vw, 1180px" /></div></div></section>
+</Page>

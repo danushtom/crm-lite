@@ -1,0 +1,10 @@
+---
+import Page from "../../layouts/Page.astro";
+import { day } from "../../settings";
+import { posts } from "../../pages";
+const list = await posts();
+---
+<Page>
+  <header class="wrap page-head"><h1>Blog</h1><p class="lead-text">Planning, shipping and running your own tools. No more than we would want to read ourselves. <a href="/rss.xml">RSS</a></p></header>
+  <section class="wrap" style="padding-bottom: 96px"><ul class="posts">{list.map((p) => <li><a href={`/blog/${p.id}`}><time datetime={p.data.date.toISOString()}>{day(p.data.date)}</time><div><h2>{p.data.title}</h2><p>{p.data.description}</p></div></a></li>)}</ul></section>
+</Page>

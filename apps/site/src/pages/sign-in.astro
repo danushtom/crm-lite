@@ -1,0 +1,16 @@
+---
+import Page from "../layouts/Page.astro";
+import { app, brand, company, signUp } from "../settings";
+---
+<Page>
+  <section class="wrap page-head door">
+    <h1>Sign in to {brand.name}</h1>
+    {app ? (
+      <>
+        <p class="lead-text">Your deals and today's follow-ups are waiting.</p>
+        <p class="buttons"><a class="button" href={`${app}/login`} data-event="SignIn">Go to your workspace</a><a class="button quiet" href={`${app}/forgot-password`}>Forgot your password?</a></p>
+      </>
+    ) : <p class="lead-text">Open the link in your invitation, or the address that your team uses. If you have lost it, write to us, and we will send it to the email address of your account.</p>}
+    <p class="note">Can't get in? Write to <a href={`mailto:${company.email}?subject=Sign-in`}>{company.email}</a>, from the address you signed up with. New here? <a href={signUp} data-event="Start" data-where="sign-in">Start the trial</a></p>
+  </section>
+</Page>

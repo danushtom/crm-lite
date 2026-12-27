@@ -1,4 +1,4 @@
-# Dracara Growth OS — Web
+# CRM Lite — Web
 
 Next.js 15 (App Router) frontend. It never talks to Postgres directly outside of authentication — every read and write of business data goes through the FastAPI backend (`apps/api`), which is itself subject to row-level security. The frontend's own job is presentation, client-side state, and calling that API correctly.
 

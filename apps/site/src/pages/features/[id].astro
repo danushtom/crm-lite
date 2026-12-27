@@ -1,0 +1,31 @@
+---
+import { getCollection, render } from "astro:content";
+import Closing from "../../components/Closing.astro";
+import Faq from "../../components/Faq.astro";
+import Shot from "../../components/Shot.astro";
+import Page from "../../layouts/Page.astro";
+import { brand, signUp } from "../../settings";
+import { inOrder } from "../../pages";
+
+export const getStaticPaths = async () => (await getCollection("features")).map((entry) => ({ params: { id: entry.id }, props: { entry } }));
+const { entry } = Astro.props;
+const { Content } = await render(entry);
+const f = entry.data;
+const others = inOrder(await getCollection("features")).filter((o) => o.id !== entry.id).slice(0, 3);
+const film = f.clip ? [{ "@type": "VideoObject", name: `${f.name} in ${brand.name}`, description: f.alt, contentUrl: new URL(`/clips/${f.clip}.mp4`, Astro.site).href, thumbnailUrl: new URL(`/clips/${f.clip}.webp`, Astro.site).href, uploadDate: "2026-12-25" }] : [];
+const data = [...film, ...(f.faq.length ? [{ "@type": "FAQPage", mainEntity: f.faq.map((x) => ({ "@type": "Question", name: x.q, acceptedAnswer: { "@type": "Answer", text: x.a } })) }] : [])];
+---
+<Page title={f.title} description={f.description} data={data}>
+  <section class="open">
+    <div class="wrap words">
+      <h1>{f.headline}</h1><p class="lead-text">{f.lead}</p>
+      <div class="buttons"><a class="button" href={signUp} data-event="Start" data-where={entry.id}>Start the trial</a><a class="button quiet" href="/contact" data-event="Demo" data-where={entry.id}>Ask for a demo</a></div>
+    </div>
+    <div class="stage"><div class="wrap"><Shot src={f.shot} alt={f.alt} clip={f.clip} note={f.note} first sizes="(max-width: 1240px) 94vw, 1180px" /></div></div>
+  </section>
+  <section class="band wrap"><dl class="facts">{f.points.map((p) => <div><dt>{p.title}</dt><dd>{p.text}</dd></div>)}</dl></section>
+  <section class="wrap prose"><Content /></section>
+  <Faq items={f.faq} />
+  <section class="band wrap" style="padding-top: 0"><div class="section-head"><h2>What it works with</h2></div><div class="ways">{others.map((o) => <a href={`/features/${o.id}`}><h3>{o.data.name}</h3><p>{o.data.description}</p></a>)}</div></section>
+  <Closing />
+</Page>

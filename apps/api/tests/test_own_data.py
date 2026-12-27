@@ -303,6 +303,8 @@ def test_others_can_read_the_rules_but_not_change_them(authed_client, fake_db, t
         "hours_start": 9,
         "hours_end": 20,
         "retention_days": None,
+        "calls_in_limit": None,
+        "calls_out_limit": None,
     }
     body = {"retention_days": 30}
     assert authed_client.patch(f"{V1}/organizations/me/call-rules", json=body).status_code == 403

@@ -15,6 +15,8 @@ import { DataTable, type Column } from "@/components/shared/data-table";
 import { ListToolbar, ToolbarSearch } from "@/components/shared/list-toolbar";
 import { PageSection } from "@/components/shared/page-section";
 import { TablePagination } from "@/components/shared/table-pagination";
+import { Switch } from "@/components/shared/switch";
+import { BILLING_QUERY_KEY, useBilling } from "@/lib/billing";
 import { compareValues, usePagination, useSort } from "@/lib/use-table-controls";
 import type { Role } from "@dracara/types";
 
@@ -62,6 +64,24 @@ export default function AgentsPage() {
     retry: false,
   });
 
+  const { data: billing } = useBilling();
+  // The switch moves at once, and back again if all AI seats turn out to be taken.
+  const giveSeat = useApiMutation({
+    errorTitle: "Could not change who has AI",
+    mutationFn: ({ id, on }: { id: string; on: boolean }) =>
+      apiFetch(`/agents/${id}`, { method: "PATCH", body: JSON.stringify({ has_ai_seat: on }) }),
+    onMutate: ({ id, on }: { id: string; on: boolean }) => {
+      const before = qc.getQueryData<AgentSummary[]>(["agents"]);
+      qc.setQueryData<AgentSummary[]>(["agents"], (rows) => rows?.map((a) => (a.id === id ? { ...a, has_ai_seat: on } : a)));
+      return () => qc.setQueryData(["agents"], before);
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["agents"] });
+      qc.invalidateQueries({ queryKey: BILLING_QUERY_KEY });
+      qc.invalidateQueries({ queryKey: ["voice-agents"] });
+    },
+  });
+
   const [search, setSearch] = useState("");
   const { sortKey, sortDirection, toggleSort } = useSort<AgentSortKey>("name");
 
@@ -86,7 +106,7 @@ export default function AgentsPage() {
       skeletonWidth: "w-40",
       cell: (a) => (
         <div className="flex items-center gap-2.5">
-          <Avatar name={a.full_name || a.email} />
+          <Avatar name={a.full_name || a.email} src={a.avatar_url} />
           <span className="text-[13px] font-semibold text-foreground">
             {a.full_name || "Invitation pending"}
           </span>
@@ -122,6 +142,23 @@ export default function AgentsPage() {
           </Badge>
         ),
     },
+    ...(billing?.access === "paid" && billing.ai_seat_limit > 0
+      ? [
+          {
+            key: "ai",
+            header: "AI",
+            skeletonWidth: "w-10",
+            cell: (a: AgentSummary) => (
+              <Switch
+                on={Boolean(a.has_ai_seat)}
+                disabled={!a.is_active || !billing.can_manage}
+                label={`AI for ${a.full_name || a.email}`}
+                onChange={(on) => giveSeat.mutate({ id: a.id, on })}
+              />
+            ),
+          },
+        ]
+      : []),
     {
       key: "actions",
       header: <span className="sr-only">Edit</span>,
@@ -231,7 +268,12 @@ export default function AgentsPage() {
       <PageSection
         title="Team members"
         description={
-          agents ? `${agents.length} ${agents.length === 1 ? "person" : "people"} in this workspace` : undefined
+          agents
+            ? `${agents.length} ${agents.length === 1 ? "person" : "people"} in this workspace` +
+              (billing?.access === "paid" && billing.ai_seat_limit > 0
+                ? `. ${billing.ai_seats_used} of ${billing.ai_seat_limit} AI seats are given out: those people use the AI features and control the agents you share with them.`
+                : "")
+            : undefined
         }
       >
         <div className="space-y-2.5">

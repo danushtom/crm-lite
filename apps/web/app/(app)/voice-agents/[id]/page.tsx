@@ -1,9 +1,10 @@
 "use client";
 
-import type { PhoneNumber, VoiceAgent, VoiceAgentDataAccess, VoiceScript } from "@dracara/types";
+import type { NegotiationRules, PhoneNumber, VoiceAgent, VoiceAgentDataAccess, VoiceScript } from "@dracara/types";
 import { Badge, Button, Card, CardContent, ConfirmDialog, Skeleton, cn } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pause, Phone, PhoneCall, Play, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -16,6 +17,11 @@ import { TabBar } from "@/components/shared/tab-bar";
 import { AgentAvatar } from "@/components/voice-agents/agent-avatar";
 import { AgentDocuments } from "@/components/voice-agents/agent-documents";
 import { AgentCallLog } from "@/components/voice-agents/agent-call-log";
+import { AgentLimits } from "@/components/voice-agents/agent-limits";
+import { AgentPeople } from "@/components/voice-agents/agent-people";
+import { CallList } from "@/components/voice-agents/call-list";
+import { NO_RULES, NegotiationEditor, rulesProblem, tidyRules } from "@/components/voice-agents/negotiation-editor";
+import { useBilling } from "@/lib/billing";
 import { DataAccessEditor } from "@/components/voice-agents/data-access-editor";
 import { PlaceCallDrawer } from "@/components/voice-agents/place-call-drawer";
 import { EMPTY_SCRIPT, ScriptBuilder } from "@/components/voice-agents/script-builder";
@@ -24,13 +30,15 @@ import { agentStatus, goalLabel } from "@/lib/voice-agents";
 import { useApiMutation } from "@/lib/use-api-mutation";
 import { writeParams } from "@/lib/use-url-state";
 
-type Tab = "script" | "data" | "knowledge" | "calls";
+type Tab = "script" | "prices" | "data" | "knowledge" | "calls" | "people";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "script", label: "Script" },
+  { key: "prices", label: "Prices" },
   { key: "data", label: "Data access" },
   { key: "knowledge", label: "Knowledge" },
   { key: "calls", label: "Calls" },
+  { key: "people", label: "People and limits" },
 ];
 
 export default function AgentPage() {
@@ -64,7 +72,10 @@ function AgentDetail() {
     role_title: string;
     script: VoiceScript;
     data_access: VoiceAgentDataAccess;
+    negotiation: NegotiationRules;
   } | null>(null);
+  const { data: billing } = useBilling();
+  const admin = Boolean(billing?.can_manage);
 
   /** The agent exactly as stored, in the shape the editor works in. */
   const saved = useMemo(
@@ -78,6 +89,7 @@ function AgentDetail() {
               tools: agent.data_access?.tools ?? {},
               lead_fields: agent.data_access?.lead_fields ?? [],
             },
+            negotiation: { ...NO_RULES, ...(agent.negotiation ?? {}) },
           }
         : null,
     [agent]
@@ -100,12 +112,19 @@ function AgentDetail() {
       apiFetch<VoiceAgent>(`/voice-agents/${id}`, {
         method: "PATCH",
         headers: { "If-Match": `"${agent!.version}"` },
-        body: JSON.stringify(draft),
+        // Only what was changed: prices are for admins, and someone else's save must not send them.
+        body: JSON.stringify(
+          Object.fromEntries(
+            Object.entries({ ...draft!, negotiation: tidyRules(draft!.negotiation) }).filter(
+              ([key, value]) => JSON.stringify(value) !== JSON.stringify(saved![key as keyof typeof saved])
+            )
+          )
+        ),
       }),
     onSuccess: (saved) => {
       qc.setQueryData(["voice-agents", id], saved);
       qc.invalidateQueries({ queryKey: ["voice-agents"] });
-      toast.success("Script saved", { description: `${saved.persona_name || saved.name} is briefed.` });
+      toast.success("Saved", { description: `${saved.persona_name || saved.name} is briefed.` });
     },
   });
 
@@ -183,7 +202,7 @@ function AgentDetail() {
             </p>
           </div>
           <div className="flex flex-col items-stretch gap-2">
-            {agent.phone_number_id && agent.is_active ? (
+            {agent.phone_number_id && agent.is_active && agent.can_control ? (
               <PlaceCallDrawer
                 agent={agent}
                 trigger={
@@ -197,7 +216,7 @@ function AgentDetail() {
             <Button
               variant="outline"
               size="sm"
-              disabled={patchAgent.isPending}
+              disabled={patchAgent.isPending || !agent.can_control}
               onClick={() => patchAgent.mutate({ is_active: !agent.is_active })}
             >
               {agent.is_active ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -206,6 +225,13 @@ function AgentDetail() {
           </div>
         </CardContent>
       </Card>
+
+      {agent.can_control ? null : (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+          You can look at this agent, but not change what it says or call with it, because you don&rsquo;t have an AI seat.{" "}
+          {admin ? <Link href="/agents" className="font-medium underline underline-offset-2">Give yourself one</Link> : "An admin can give you one."}
+        </p>
+      )}
 
       {/* --- Phone number --------------------------------------------------------------- */}
       <Card>
@@ -223,7 +249,7 @@ function AgentDetail() {
             aria-label="Phone number"
             className={cn(selectClass, "w-56")}
             value={agent.phone_number_id ?? ""}
-            disabled={patchAgent.isPending}
+            disabled={patchAgent.isPending || !admin}
             onChange={(e) => patchAgent.mutate({ phone_number_id: e.target.value || null })}
           >
             <option value="">No number assigned</option>
@@ -253,7 +279,9 @@ function AgentDetail() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <Card>
             <CardContent className="py-5">
-              <ScriptBuilder script={draft.script} onChange={(script) => setDraft({ ...draft, script })} />
+              <fieldset disabled={!agent.can_control}>
+                <ScriptBuilder script={draft.script} onChange={(script) => setDraft({ ...draft, script })} />
+              </fieldset>
             </CardContent>
           </Card>
           <div className="lg:sticky lg:top-20 lg:self-start">
@@ -265,6 +293,7 @@ function AgentDetail() {
                   roleTitle={draft.role_title}
                   script={draft.script}
                   dataAccess={draft.data_access}
+                  negotiation={rulesProblem(draft.negotiation) ? saved!.negotiation : tidyRules(draft.negotiation)}
                 />
               </CardContent>
             </Card>
@@ -272,13 +301,42 @@ function AgentDetail() {
         </div>
       ) : null}
 
+      {tab === "prices" ? (
+        <Card>
+          <CardContent className="py-5">
+            <NegotiationEditor admin={admin} value={draft.negotiation} onChange={(negotiation) => setDraft({ ...draft, negotiation })} />
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {tab === "people" ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <Card>
+            <CardContent className="py-5"><AgentPeople agent={agent} admin={admin} /></CardContent>
+          </Card>
+          <Card>
+            <CardContent className="py-5">
+              <AgentLimits
+                key={`${agent.monthly_call_limit}:${agent.handoff_number}`}
+                agent={agent}
+                admin={admin}
+                pending={patchAgent.isPending}
+                onSave={(changes) => patchAgent.mutate(changes, { onSuccess: () => toast.success("Limits saved") })}
+              />
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
+
       {tab === "data" ? (
         <Card>
           <CardContent className="py-5">
-            <DataAccessEditor
-              value={draft.data_access}
-              onChange={(data_access) => setDraft({ ...draft, data_access })}
-            />
+            <fieldset disabled={!agent.can_control}>
+              <DataAccessEditor
+                value={draft.data_access}
+                onChange={(data_access) => setDraft({ ...draft, data_access })}
+              />
+            </fieldset>
           </CardContent>
         </Card>
       ) : null}
@@ -304,12 +362,25 @@ function AgentDetail() {
         </Card>
       ) : null}
 
-      {tab === "calls" ? <AgentCallLog agentId={agent.id} /> : null}
+      {tab === "calls" ? (
+        <div className="space-y-6">
+          <CallList agent={agent} />
+          <AgentCallLog agentId={agent.id} />
+        </div>
+      ) : null}
 
       {/* --- Save bar ------------------------------------------------------------------- */}
-      <SaveBar dirty={dirty} pending={save.isPending} onSave={() => save.mutate()} onDiscard={() => setDraft(saved)} />
+      <SaveBar
+        dirty={dirty}
+        pending={save.isPending}
+        onSave={() => {
+          const problem = rulesProblem(draft.negotiation);
+          if (!problem) return save.mutate();
+          setTab("prices");
+          toast.error("The prices are not complete", { description: problem });
+        }} onDiscard={() => setDraft(saved)} />
 
-      <div className="border-t border-border/60 pt-4">
+      {admin ? <div className="border-t border-border/60 pt-4">
         <Button
           variant="ghost"
           size="sm"
@@ -328,7 +399,7 @@ function AgentDetail() {
           pending={remove.isPending}
           onConfirm={() => remove.mutate()}
         />
-      </div>
+      </div> : null}
     </div>
   );
 }

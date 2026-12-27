@@ -31,3 +31,6 @@ supabase/.temp/
 
 # TypeScript incremental build cache
 *.tsbuildinfo
+
+# Website (Astro)
+.astro

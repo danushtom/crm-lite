@@ -1,0 +1,12 @@
+---
+import { signUp } from "../settings";
+interface Props { title?: string; text?: string }
+const { title = "Let it take your next call", text = "Try everything for 14 days, AI phone agents included. No card needed." } = Astro.props;
+---
+<section class="closing">
+  <div class="wrap">
+    <h2>{title}</h2>
+    <p>{text}</p>
+    <div class="buttons"><a class="button light" href={signUp} data-event="Start" data-where="closing">Start the trial</a><a class="button ghost" href="/contact" data-event="Demo" data-where="closing">Ask for a demo</a></div>
+  </div>
+</section>

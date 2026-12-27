@@ -306,3 +306,35 @@ def test_http_client_is_shared_across_calls():
         assert first is second
     finally:
         supabase_admin.close_shared_client()
+
+
+# --- appointments from the calendar ---------------------------------------------------------------
+
+ME = {"id": "u-1", "organization_id": "org-1", "email": "me@acme.test"}
+
+
+def invitation(*emails):
+    return {"attendees": [{"email": "me@acme.test", "self": True}, *({"email": e} for e in emails)]}
+
+
+def test_an_appointment_with_a_client_lands_on_their_deal(fake_sb):
+    fake_sb.responses = {
+        "GET /contacts": [{"id": "c-1", "company_id": "co-1", "email": "Cy_B@Tide.test"}],
+        "GET /leads": [{"id": "lead-1"}],
+    }
+    assert worker_app._lead_of_event(fake_sb, ME, invitation("cy_b@tide.test")) == "lead-1"
+    leads = fake_sb.params_for("GET", "/leads")
+    # Their own leads only: others who see a lead see its meetings too.
+    assert (leads["owner_id"], leads["organization_id"]) == ("eq.u-1", "eq.org-1")
+    assert leads["or"] == "(primary_contact_id.in.(c-1),company_id.in.(co-1))"
+
+
+@pytest.mark.parametrize("event", [{}, invitation(), invitation("not an address,id.neq.0")])
+def test_an_appointment_with_nobody_we_know_stays_private(fake_sb, event):
+    assert worker_app._lead_of_event(fake_sb, ME, event) is None
+    assert not fake_sb.calls
+
+
+def test_an_address_that_only_looks_alike_is_somebody_else(fake_sb):
+    fake_sb.responses = {"GET /contacts": [{"id": "c-1", "company_id": None, "email": "cyxb@tide.test"}]}
+    assert worker_app._lead_of_event(fake_sb, ME, invitation("cy_b@tide.test")) is None

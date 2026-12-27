@@ -12,7 +12,7 @@ class WorkerSettings(BaseSettings):
     #: Sender for worker email (the daily brief). Must be on a domain verified in Resend;
     #: onboarding@resend.dev only delivers to the Resend account's own address.
     email_from: str = Field(
-        default="Dracara Growth OS <onboarding@resend.dev>", validation_alias="EMAIL_FROM"
+        default="CRM Lite <onboarding@resend.dev>", validation_alias="EMAIL_FROM"
     )
     #: Public origin of the web app, for links in emails.
     web_app_url: str = Field(default="http://localhost:3000", validation_alias="WEB_APP_URL")
@@ -35,6 +35,21 @@ class WorkerSettings(BaseSettings):
     #: Mirrors VOICE_KB_BUCKET in apps/api -- the reindex job fetches document bytes back out of
     #: Storage to rebuild the vector index.
     voice_kb_bucket: str = Field(default="voice-agent-docs", validation_alias="VOICE_KB_BUCKET")
+
+    # --- AI calls (call_jobs.py) --------------------------------------------
+    #: Where this worker reaches the API. In production that is its address inside the network.
+    api_internal_url: str = Field(default="http://localhost:8000", validation_alias="API_INTERNAL_URL")
+    #: These two mirror apps/api. Without them, call minutes are counted but not billed.
+    dodo_payments_api_key: str = Field(default="", validation_alias="DODO_PAYMENTS_API_KEY")
+    dodo_payments_environment: str = Field(
+        default="test", validation_alias="DODO_PAYMENTS_ENVIRONMENT"
+    )
+
+    @property
+    def dodo_api_base(self) -> str:
+        if self.dodo_payments_environment.lower() in {"live", "live_mode", "production"}:
+            return "https://live.dodopayments.com"
+        return "https://test.dodopayments.com"
 
     # --- Deleting what lives elsewhere (privacy_jobs.py) -------------------
     #: These three mirror apps/api as well: files, recordings and agents are deleted from here.

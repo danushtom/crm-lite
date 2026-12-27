@@ -1,0 +1,13 @@
+---
+import { getCollection, render } from "astro:content";
+import Page from "../layouts/Page.astro";
+import { day } from "../settings";
+const list = (await getCollection("changelog")).sort((a, b) => +b.data.date - +a.data.date);
+const rows = await Promise.all(list.map(async (e) => ({ e, Content: (await render(e)).Content })));
+---
+<Page>
+  <header class="wrap page-head"><h1>What's new</h1><p class="lead-text">The changes worth knowing about, newest first.</p></header>
+  <section class="wrap" style="padding-bottom: 96px">
+    {rows.map(({ e, Content }) => <div class="pair" style="align-items: start; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-block: 32px; border-top: 1px solid var(--line)"><div><time class="note" datetime={e.data.date.toISOString()}>{day(e.data.date)}</time><h2 id={e.id} style="font-size: 1.9rem; margin-top: 4px">{e.data.title}</h2></div><div class="prose"><Content /></div></div>)}
+  </section>
+</Page>

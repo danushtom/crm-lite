@@ -7,7 +7,6 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-  Input,
   Skeleton,
   cn,
   
@@ -27,6 +26,8 @@ import { PageSection } from "@/components/shared/page-section";
 import { ErrorState } from "@/components/shared/states";
 import { TablePagination } from "@/components/shared/table-pagination";
 import { SelectField } from "@/components/shared/entity-drawer";
+import { useBilling } from "@/lib/billing";
+import { ConnectNumberDrawer } from "@/components/voice-agents/connect-number-drawer";
 import { AgentRoster } from "@/components/voice-agents/agent-roster";
 import { CallDetailDrawer } from "@/components/voice-agents/call-detail-drawer";
 import type { CallSummary, PhoneNumber, VoiceAgent } from "@dracara/types";
@@ -95,23 +96,8 @@ function PhoneNumbersCard() {
     queryKey: ["voice-agents", "phone-numbers"],
     queryFn: () => apiFetch<PhoneNumber[]>("/voice-agents/phone-numbers"),
   });
-  const [number, setNumber] = useState("");
-
+  const { data: billing } = useBilling();
   const invalidate = () => qc.invalidateQueries({ queryKey: ["voice-agents", "phone-numbers"] });
-
-  const register = useApiMutation({
-    errorTitle: "Could not register this number",
-    mutationFn: () =>
-      apiFetch("/voice-agents/phone-numbers", {
-        method: "POST",
-        body: JSON.stringify({ e164_number: number.trim() }),
-      }),
-    onSuccess: () => {
-      invalidate();
-      setNumber("");
-      toast.success("Number registered");
-    },
-  });
 
   const release = useApiMutation({
     errorTitle: "Could not remove this number",
@@ -128,34 +114,16 @@ function PhoneNumbersCard() {
       <CardHeader className="pb-3">
         <CardTitle className="text-base">Phone numbers</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Attach a number you already own in Twilio. Buying a new number isn&rsquo;t built yet.
+          Your agents answer calls to these numbers, and call from them.
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (number.trim()) register.mutate();
-          }}
-        >
-          <Input
-            placeholder="+14155550100"
-            aria-label="Phone number"
-            inputMode="tel"
-            value={number}
-            onChange={(e) => setNumber(e.target.value)}
-            className="h-8 text-sm"
-          />
-          <Button type="submit" variant="outline" size="sm" pending={register.isPending} disabled={!number.trim()}>
-            Register
-          </Button>
-        </form>
+        {billing?.can_manage ? <ConnectNumberDrawer /> : null}
 
         {isLoading ? (
           <Skeleton className="h-8 w-full" />
         ) : (numbers ?? []).length === 0 ? (
-          <p className="text-xs text-muted-foreground">No numbers registered yet.</p>
+          <p className="text-xs text-muted-foreground">No numbers connected yet.</p>
         ) : (
           <ul className="space-y-1">
             {numbers!.map((n) => (
@@ -165,7 +133,11 @@ function PhoneNumbersCard() {
               >
                 <Phone className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <span className="flex-1 font-medium tabular-nums">{n.e164_number}</span>
-                {n.assigned_voice_agent_id ? (
+                {!n.connected ? (
+                  <Badge variant="outline" className="text-[10px]" title="Remove it and connect it again, so that calls to it reach your agent.">
+                    Not connected
+                  </Badge>
+                ) : n.assigned_voice_agent_id ? (
                   <Badge variant="secondary" className="text-[10px]">
                     Assigned
                   </Badge>
@@ -174,7 +146,7 @@ function PhoneNumbersCard() {
                     Unassigned
                   </Badge>
                 )}
-                <Button
+                {billing?.can_manage ? <Button
                   variant="ghost"
                   size="icon"
                   className="h-6 w-6 text-muted-foreground hover:text-destructive"
@@ -190,7 +162,7 @@ function PhoneNumbersCard() {
                   onClick={() => release.mutate(n.id)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                </Button>
+                </Button> : null}
               </li>
             ))}
           </ul>
@@ -229,7 +201,7 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
     placeholderData: keepPreviousData,
   });
 
-  const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? "—";
+  const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? "Another agent";
 
   const columns: Column<CallSummary>[] = [
     {

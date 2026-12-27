@@ -25,7 +25,7 @@ export function OpportunityHero({ id }: { id: string }) {
       badges={
         <>
           <Badge className={`font-medium ${stageBadge(opp.stage)}`}>{labelOf(opp.stage)}</Badge>
-          <ScoreBadge score={Number(opp.priority_score ?? 0)} />
+          <ScoreBadge score={Number(opp.priority_score ?? 0)} reason={opp.score_override == null ? null : opp.score_override_reason} />
         </>
       }
       meta={

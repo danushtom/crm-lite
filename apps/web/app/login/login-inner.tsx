@@ -53,7 +53,7 @@ export default function LoginInner() {
       description="Welcome back. Sign in to your workspace."
       footer={
         <>
-          New to Dracara? <AuthLink href="/signup">Start a free 14-day trial</AuthLink>
+          New to CRM Lite? <AuthLink href="/signup">Start a free 14-day trial</AuthLink>
         </>
       }
     >

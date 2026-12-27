@@ -1,0 +1,9 @@
+---
+import Page from "../layouts/Page.astro";
+import { posts } from "../pages";
+const more = (await posts()).slice(0, 3);
+---
+<Page hidden>
+  <header class="wrap page-head"><h1>Thank you. Your message is here</h1><p class="lead-text">We answer by email. If nothing arrives, look in the spam folder too.</p></header>
+  <section class="band wrap" style="padding-top: 0"><div class="section-head"><h2>Until then</h2></div><div class="ways">{more.map((o) => <a href={`/blog/${o.id}`}><h3>{o.data.title}</h3><p>{o.data.description}</p></a>)}</div></section>
+</Page>

@@ -1,0 +1,24 @@
+---
+import { brand, nav, signIn, signUp } from "../settings";
+const { bare = false } = Astro.props;
+const at = Astro.url.pathname.replace(/\.html$/, "");
+---
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="/"><img src="/favicon.svg" width="30" height="30" alt="" />{brand.name}</a>
+    {!bare && (
+      <>
+        <nav id="menu" aria-label="Main">
+          <i class="glow" aria-hidden="true"></i>
+          {nav.map((n) => <a href={n.href} aria-current={at === n.href || at.startsWith(`${n.href}/`) ? "page" : undefined}>{n.name}</a>)}
+          <a class="only-small" href={signIn}>Sign in</a>
+        </nav>
+        <div class="acts">
+          <a class="sign-in" href={signIn} aria-current={at === signIn ? "page" : undefined}>Sign in</a>
+          <a class="button small" href={signUp} data-event="Start" data-where="menu">Start the trial</a>
+          <button class="menu" type="button" data-menu aria-expanded="false" aria-controls="menu"><span></span><span></span><b>Menu</b></button>
+        </div>
+      </>
+    )}
+  </div>
+</header>

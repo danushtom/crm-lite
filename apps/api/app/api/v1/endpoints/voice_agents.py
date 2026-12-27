@@ -5,14 +5,12 @@ Naming: this is deliberately `voice_agents`, not `agents` -- the existing `/agen
 already means team members (see app/api/v1/endpoints/agents.py). "Voice agents" are AI
 assistants that place/receive phone calls.
 
-Permission model: reading (`voice_agents.read`) is available to any role granted it (Admin
-always; Agent/SDR by default -- see the migration). Creating/editing/deleting a voice agent and
-placing calls (`voice_agents.write`/`.manage`) is checked here via `require_permission`, and as
-of 20260918000000_ai_features.sql the underlying RLS policies check the same grant through
-`has_permission()` rather than `is_admin()`. The two layers now agree: a custom role holding
-`voice_agents.write` without full org access passes both. Note that several handlers below still
-additionally declare `AdminDep` -- that is a deliberate product choice given the cost and
-compliance stakes of placing calls, not a limitation of the permission model.
+Who may do what: an admin creates agents, connects phone numbers, sets prices and limits, and
+shares each agent with the people who control it. Those people, if they have an AI seat, change
+its script, give it documents, call with it and see its calls. Nobody else sees it at all, apart
+from its calls about their own leads. The database decides all of that (``can_see_agent()`` and
+``can_control_agent()`` in 20261226000000_ai_seats_and_calls.sql); the checks here exist to answer
+with a reason instead of "not found". A role with ``voice_agents.write`` controls every agent.
 """
 
 from __future__ import annotations
@@ -24,17 +22,37 @@ from dracara_ai import voice_script
 from dracara_ai.voice_templates import TEMPLATES, TEMPLATES_BY_KEY
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 
-from app.api.deps import AdminDbDep, AdminDep, CurrentUserDep, DbDep, ProfileDep, require_permission
+from app.api.deps import (
+    NO_AI_SEAT,
+    AdminDbDep,
+    AdminDep,
+    CurrentUserDep,
+    DbDep,
+    ProfileDep,
+    has_permission,
+    is_full_access,
+)
 from app.domain.enums import CallDirection, CallStatus
 from app.core.config import settings
 from app.core.concurrency import IfMatchDep, set_etag, soft_delete_guarded, update_guarded
-from app.core.errors import ConflictError, ForbiddenError, NotConfiguredError
+from app.core.errors import (
+    APIError,
+    ConflictError,
+    ForbiddenError,
+    NotConfiguredError,
+    PaymentRequiredError,
+    UnprocessableError,
+)
 from app.core.pagination import Page, PageParamsDep
 from app.schemas.common import ERROR_RESPONSES
 from app.schemas.voice_agents import (
     Call,
+    CallListCreate,
+    CallListResult,
     CallSummary,
+    CancelledCalls,
     ComplianceStatus,
+    ControllersUpdate,
     OutboundCallRequest,
     PhoneNumber,
     PhoneNumberCreate,
@@ -45,24 +63,89 @@ from app.schemas.voice_agents import (
     VoiceAgentDocument,
     VoiceAgentTemplate,
     VoiceAgentUpdate,
+    WaitingCall,
 )
-from app.services import call_rules
+from app.services import billing, call_rules, phone
 from app.services import voice_agents as voice_agent_service
 from app.services import storage
 from app.services import voice_platform
 from app.services.ai import budget as ai_budget
 from app.services.ai import knowledge_base
-from app.services.calls import finalize_call
 
 router = APIRouter(prefix="/voice-agents", tags=["Voice Agents"])
 
-_AGENT_SELECT = "*"
+_AGENT_SELECT = (
+    "*,voice_agent_controllers(created_at,users!voice_agent_controllers_user_id_fkey("
+    "id,full_name,avatar_url,has_ai_seat,is_active))"
+)
+#: What only an admin may change on an agent. The database refuses it as well.
+_ADMIN_ONLY = frozenset({"negotiation", "monthly_call_limit", "handoff_number", "phone_number_id"})
+
+
+async def _has_ai_seat(db: DbDep, profile: dict) -> bool:
+    if profile.get("has_ai_seat"):
+        return True
+    row = await billing.load_subscription(db)
+    return row is None or billing.entitlements(row).access == "trial"
+
+
+async def _require_ai_seat(db: DbDep, profile: dict) -> None:
+    if not await _has_ai_seat(db, profile):
+        raise PaymentRequiredError(NO_AI_SEAT, code="ai_seat_required")
+
+
+async def voice_reader(profile: ProfileDep, db: DbDep) -> dict:
+    """Agents and calls are open to a role with ``voice_agents.read``, and to whoever an agent was
+    shared with, whatever their role. What they then see is up to row-level security."""
+    if has_permission(profile, "voice_agents.read") or has_permission(profile, "voice_agents.write"):
+        return profile
+    shared = await db.select(
+        "voice_agent_controllers",
+        params={"select": "voice_agent_id", "user_id": f"eq.{profile['id']}", "limit": "1"},
+    )
+    if shared.first() is None:
+        raise ForbiddenError("This action requires the 'voice_agents.read' permission")
+    return profile
+
+
+ReaderDep = Annotated[dict, Depends(voice_reader)]
+
+
+async def _controlled_agent(db: DbDep, profile: dict, voice_agent_id: str) -> dict:
+    """The agent, if the caller controls it. An agent that was not shared with them is not visible
+    to them, so it answers 404 like one that doesn't exist."""
+    result = await db.select("voice_agents", params={"select": "*", "id": f"eq.{voice_agent_id}"})
+    agent = result.one("Voice agent")
+    await _require_ai_seat(db, profile)
+    return agent
+
+
+def _agent(row: dict, *, seat: bool) -> VoiceAgent:
+    shared = sorted(row.get("voice_agent_controllers") or [], key=lambda c: c.get("created_at") or "")
+    people = [c["users"] for c in shared if (c.get("users") or {}).get("is_active")]
+    return VoiceAgent.model_validate(
+        # Visible means shared or admin, so all that is missing for control is the seat.
+        {**row, "controllers": people, "can_control": seat}
+    )
+
+
+async def _read_agent(db: DbDep, profile: dict, voice_agent_id: str, response: Response) -> VoiceAgent:
+    result = await db.select(
+        "voice_agents", params={"select": _AGENT_SELECT, "id": f"eq.{voice_agent_id}"}
+    )
+    row = result.one("Voice agent")
+    set_etag(response, row)
+    return _agent(row, seat=await _has_ai_seat(db, profile))
+
+
+def _checked_number(number: str | None) -> str | None:
+    return call_rules.normalize(number) if number and number.strip() else None
 
 
 async def _assign_phone_number(db: DbDep, voice_agent_id: str, new_phone_number_id: str | None, old_phone_number_id: str | None) -> None:
     """Keep phone_numbers.assigned_voice_agent_id in sync with voice_agents.phone_number_id.
 
-    Inbound routing (voice_webhooks.py's _resolve_or_create_inbound_call) resolves an incoming
+    Inbound routing (services/phone.py's answer()) resolves an incoming
     call's org/agent entirely through this back-reference -- without it, a number can be
     assigned to an agent for outbound purposes but every inbound call to it would be silently
     dropped as unrecognized.
@@ -144,10 +227,25 @@ async def acknowledge_compliance(profile: ProfileDep, admin_db: AdminDbDep, _adm
     return ComplianceStatus(acknowledged=True, acknowledged_at=row.get("ai_calling_compliance_ack_at"))
 
 
-@router.get("", response_model=list[VoiceAgent], summary="List this organization's voice agents", responses=ERROR_RESPONSES)
-async def list_voice_agents(db: DbDep, _perm: Annotated[dict, Depends(require_permission("voice_agents.read"))]) -> list[VoiceAgent]:
+def _for_platform(row: dict) -> dict:
+    """The agent as the platform's dashboard shows it. Calls don't use this copy: each one gets an
+    assistant of its own, which also knows who is on the line (see services/phone.py)."""
+    return {
+        "name": row["name"],
+        "system_prompt": row["system_prompt"],
+        "disclosure_script": row["disclosure_script"],
+        "voice_id": row.get("voice_id"),
+        "tools": voice_agent_service.tools_of(row),
+        "handoff_number": row.get("handoff_number"),
+        "max_minutes": (row.get("script") or {}).get("max_minutes"),
+    }
+
+
+@router.get("", response_model=list[VoiceAgent], summary="List the voice agents you may see", description="Admins see every agent, everyone else the ones shared with them.", responses=ERROR_RESPONSES)
+async def list_voice_agents(db: DbDep, profile: ReaderDep) -> list[VoiceAgent]:
     result = await db.select("voice_agents", params={"select": _AGENT_SELECT, "order": "created_at.asc,id.asc"})
-    return [VoiceAgent.model_validate(r) for r in result.rows]
+    seat = await _has_ai_seat(db, profile)
+    return [_agent(r, seat=seat) for r in result.rows]
 
 
 @router.post(
@@ -155,13 +253,19 @@ async def list_voice_agents(db: DbDep, _perm: Annotated[dict, Depends(require_pe
     response_model=VoiceAgent,
     status_code=status.HTTP_201_CREATED,
     summary="Create a voice agent",
-    description="Requires a role with full organization access, and the org's AI calling compliance acknowledgment.",
+    description=(
+        "Requires a role with full organization access, an AI seat, and the org's AI calling "
+        "compliance acknowledgment. Share it afterwards with `PUT /voice-agents/{id}/controllers`."
+    ),
     responses=ERROR_RESPONSES,
 )
 async def create_voice_agent(
     body: VoiceAgentCreate, db: DbDep, profile: ProfileDep, _admin: AdminDep, response: Response
 ) -> VoiceAgent:
+    await _require_ai_seat(db, profile)
     await _require_compliance_ack(db, profile["organization_id"])
+    handoff_number = _checked_number(body.handoff_number)
+    negotiation = body.negotiation.model_dump(mode="json") if body.negotiation else {}
     org_name = await _organization_name(db, profile["organization_id"])
 
     # A template is a starting point, not a constraint: anything the request also sends wins,
@@ -205,6 +309,8 @@ async def create_voice_agent(
         persona_name=persona_name,
         role_title=role_title,
         organization_name=org_name,
+        negotiation=negotiation,
+        can_transfer=bool(handoff_number),
     )
     inserted = await db.insert(
         "voice_agents",
@@ -220,6 +326,9 @@ async def create_voice_agent(
             "voice_id": body.voice_id,
             "phone_number_id": body.phone_number_id,
             "disclosure_script": disclosure_script,
+            "negotiation": negotiation,
+            "monthly_call_limit": body.monthly_call_limit,
+            "handoff_number": handoff_number,
             "created_by": profile["id"],
         },
     )
@@ -229,13 +338,7 @@ async def create_voice_agent(
         await _assign_phone_number(db, row["id"], body.phone_number_id, None)
 
     try:
-        platform_assistant_id = await voice_platform.create_assistant(
-            name=body.name,
-            system_prompt=system_prompt,
-            disclosure_script=disclosure_script,
-            voice_id=body.voice_id,
-            enabled_tools=voice_script.enabled_tools(data_access),
-        )
+        platform_assistant_id = await voice_platform.create_assistant(**_for_platform(row))
         updated = await db.update(
             "voice_agents", {"id": f"eq.{row['id']}"}, {"platform_assistant_id": platform_assistant_id}
         )
@@ -246,7 +349,7 @@ async def create_voice_agent(
         pass
 
     set_etag(response, row)
-    return VoiceAgent.model_validate(row)
+    return _agent(row, seat=True)
 
 
 # --- Phone numbers and calls: literal paths registered before the single-segment
@@ -262,7 +365,7 @@ async def create_voice_agent(
     responses=ERROR_RESPONSES,
 )
 async def list_templates(
-    _perm: Annotated[dict, Depends(require_permission("voice_agents.read"))],
+    _perm: ReaderDep,
 ) -> list[VoiceAgentTemplate]:
     return [VoiceAgentTemplate.model_validate(t) for t in TEMPLATES]
 
@@ -282,7 +385,7 @@ async def script_preview(
     body: ScriptPreviewRequest,
     db: DbDep,
     profile: ProfileDep,
-    _perm: Annotated[dict, Depends(require_permission("voice_agents.read"))],
+    _perm: ReaderDep,
 ) -> ScriptPreview:
     steps, prompt, disclosure = voice_agent_service.build_preview(
         script=body.script.model_dump(mode="json"),
@@ -290,38 +393,69 @@ async def script_preview(
         name=body.name or "Your agent",
         persona_name=body.persona_name,
         role_title=body.role_title,
+        negotiation=body.negotiation.model_dump(mode="json"),
         organization_name=await _organization_name(db, profile["organization_id"]),
     )
     return ScriptPreview(preview=steps, disclosure_script=disclosure, system_prompt=prompt)
 
 
+def _phone_number(row: dict) -> PhoneNumber:
+    return PhoneNumber.model_validate({**row, "connected": bool(row.get("platform_number_id"))})
+
+
 @router.get("/phone-numbers", response_model=list[PhoneNumber], responses=ERROR_RESPONSES)
-async def list_phone_numbers(db: DbDep, _perm: Annotated[dict, Depends(require_permission("voice_agents.read"))]) -> list[PhoneNumber]:
+async def list_phone_numbers(db: DbDep, _perm: ReaderDep) -> list[PhoneNumber]:
     result = await db.select("phone_numbers", params={"select": "*", "order": "created_at.desc,id.desc"})
-    return [PhoneNumber.model_validate(r) for r in result.rows]
+    return [_phone_number(r) for r in result.rows]
 
 
 @router.post(
     "/phone-numbers",
     response_model=PhoneNumber,
     status_code=status.HTTP_201_CREATED,
-    summary="Register an existing Twilio number",
+    summary="Connect a Twilio number",
     description=(
-        "v1 supports attaching a number you already own in Twilio -- automated purchase-and-"
-        "provision is not built yet. Requires a role with full organization access."
+        "Connects a number from your own Twilio account, so that calls to it are answered by the "
+        "agent it is assigned to, and calls by that agent come from it. Sets the number's voice "
+        "address at Twilio. The auth token goes on to the voice platform and is not kept here. "
+        "Without credentials the server's own Twilio account is used, if it allows that. "
+        "Requires a role with full organization access."
     ),
     responses=ERROR_RESPONSES,
 )
 async def register_phone_number(body: PhoneNumberCreate, db: DbDep, user: CurrentUserDep, _admin: AdminDep) -> PhoneNumber:
+    number = call_rules.normalize(body.e164_number)
+    if body.twilio_account_sid and body.twilio_auth_token:
+        account, token = body.twilio_account_sid, body.twilio_auth_token.get_secret_value()
+    elif settings.twilio_shared and settings.twilio_account_sid and settings.twilio_auth_token:
+        account, token = settings.twilio_account_sid, settings.twilio_auth_token
+    else:
+        raise UnprocessableError(
+            "Enter the account SID and auth token of the Twilio account this number belongs to",
+            code="twilio_account_required",
+        )
+    # The row first: the number is unique across all workspaces, and one that is taken must not be
+    # pointed anywhere.
     inserted = await db.insert(
         "phone_numbers",
         {
-            "e164_number": body.e164_number,
+            "e164_number": number,
             "provider_number_sid": body.provider_number_sid,
             "created_by": user.sub,
         },
     )
-    return PhoneNumber.model_validate(inserted.one("Phone number"))
+    row = inserted.one("Phone number")
+    try:
+        platform_id = await voice_platform.connect_number(
+            e164_number=number, account_sid=account, auth_token=token
+        )
+    except APIError:
+        await db.delete("phone_numbers", {"id": f"eq.{row['id']}"})
+        raise
+    updated = await db.update(
+        "phone_numbers", {"id": f"eq.{row['id']}"}, {"platform_number_id": platform_id}
+    )
+    return _phone_number(updated.one("Phone number"))
 
 
 @router.delete(
@@ -356,7 +490,7 @@ async def delete_phone_number(phone_number_id: str, db: DbDep, _admin: AdminDep)
 async def list_calls(
     db: DbDep,
     page: PageParamsDep,
-    _perm: Annotated[dict, Depends(require_permission("voice_agents.read"))],
+    _perm: ReaderDep,
     voice_agent_id: Annotated[str | None, Query(description="Restrict to one voice agent.")] = None,
     lead_id: Annotated[str | None, Query(description="Restrict to calls about one lead.")] = None,
     contact_id: Annotated[str | None, Query(description="Restrict to calls with one contact.")] = None,
@@ -385,26 +519,31 @@ async def list_calls(
 
 
 @router.get("/calls/{call_id}", response_model=Call, summary="Get full call detail, including transcript", responses=ERROR_RESPONSES)
-async def get_call(call_id: str, db: DbDep, _perm: Annotated[dict, Depends(require_permission("voice_agents.read"))]) -> Call:
+async def get_call(call_id: str, db: DbDep, _perm: ReaderDep) -> Call:
     result = await db.select("calls", params={"select": "*", "id": f"eq.{call_id}"})
-    return Call.model_validate(result.one("Call"))
+    call = result.one("Call")
+    offers = await db.select(
+        "call_offers",
+        params={"select": "*", "call_id": f"eq.{call_id}", "order": "created_at.asc,id.asc", "limit": "100"},
+    )
+    return Call.model_validate({**call, "offers": offers.rows})
 
 
 @router.get("/{voice_agent_id}", response_model=VoiceAgent, summary="Get a voice agent", responses=ERROR_RESPONSES)
 async def get_voice_agent(
-    voice_agent_id: str, db: DbDep, response: Response, _perm: Annotated[dict, Depends(require_permission("voice_agents.read"))]
+    voice_agent_id: str, db: DbDep, response: Response, profile: ReaderDep
 ) -> VoiceAgent:
-    result = await db.select("voice_agents", params={"select": _AGENT_SELECT, "id": f"eq.{voice_agent_id}"})
-    row = result.one("Voice agent")
-    set_etag(response, row)
-    return VoiceAgent.model_validate(row)
+    return await _read_agent(db, profile, voice_agent_id, response)
 
 
 @router.patch(
     "/{voice_agent_id}",
     response_model=VoiceAgent,
     summary="Update a voice agent",
-    description="Requires a role with full organization access.",
+    description=(
+        "For the people it is shared with, if they have an AI seat, and for admins. Its number, "
+        "prices, limit and handoff number are for admins only, who need no AI seat for them."
+    ),
     responses=ERROR_RESPONSES,
 )
 async def update_voice_agent(
@@ -414,11 +553,20 @@ async def update_voice_agent(
     profile: ProfileDep,
     response: Response,
     if_match: IfMatchDep,
-    _admin: AdminDep,
 ) -> VoiceAgent:
     changes = VoiceAgentUpdate.model_validate(body.changes()).model_dump(exclude_unset=True, mode="json")
     if not changes:
-        return await get_voice_agent(voice_agent_id, db, response, {})
+        return await _read_agent(db, profile, voice_agent_id, response)
+    if _ADMIN_ONLY & changes.keys() and not is_full_access(profile):
+        raise ForbiddenError(
+            "Only an admin may change an agent's number, prices, limit or the number it hands over to"
+        )
+    if changes.keys() - _ADMIN_ONLY:
+        await _controlled_agent(db, profile, voice_agent_id)
+    if "handoff_number" in changes:
+        changes["handoff_number"] = _checked_number(changes["handoff_number"])
+    if "negotiation" in changes and changes["negotiation"] is None:
+        changes["negotiation"] = {}
 
     # Anything that feeds the prompt means recompiling it, and the prompt is never taken from
     # the request: `system_prompt` here is the deprecated raw-text alias for the script's notes.
@@ -432,10 +580,13 @@ async def update_voice_agent(
             script = dict(current.one("Voice agent").get("script") or {})
         changes["script"] = {**script, "goal": script.get("goal") or "custom", "extra": raw_prompt}
 
-    if any(k in changes for k in ("script", "data_access", "name", "persona_name", "role_title")):
+    if any(
+        k in changes
+        for k in ("script", "data_access", "name", "persona_name", "role_title", "negotiation", "handoff_number")
+    ):
         before = await db.select(
             "voice_agents",
-            params={"select": "name,persona_name,role_title,script,data_access", "id": f"eq.{voice_agent_id}"},
+            params={"select": "name,persona_name,role_title,script,data_access,negotiation,handoff_number", "id": f"eq.{voice_agent_id}"},
         )
         merged = {**before.one("Voice agent"), **changes}
         org_name = await _organization_name(db, profile["organization_id"])
@@ -446,6 +597,8 @@ async def update_voice_agent(
             persona_name=merged.get("persona_name"),
             role_title=merged.get("role_title"),
             organization_name=org_name,
+            negotiation=merged.get("negotiation"),
+            can_transfer=bool(merged.get("handoff_number")),
         )
         if "persona_name" in changes or "name" in changes:
             # The caller hears this name on every call, so renaming the persona has to move the
@@ -464,7 +617,15 @@ async def update_voice_agent(
         existing = await db.select("voice_agents", params={"select": "phone_number_id", "id": f"eq.{voice_agent_id}"})
         old_phone_number_id = existing.one("Voice agent").get("phone_number_id")
 
-    row = await update_guarded(db, "voice_agents", record_id=voice_agent_id, changes=changes, if_match=if_match, what="Voice agent")
+    row = await update_guarded(
+        db,
+        "voice_agents",
+        record_id=voice_agent_id,
+        changes=changes,
+        if_match=if_match,
+        what="Voice agent",
+        select=_AGENT_SELECT,
+    )
 
     if "phone_number_id" in changes:
         await _assign_phone_number(db, voice_agent_id, changes["phone_number_id"], old_phone_number_id)
@@ -472,17 +633,48 @@ async def update_voice_agent(
     if any(k in changes for k in ("name", "system_prompt", "voice_id", "data_access")) and row.get(
         "platform_assistant_id"
     ):
-        await voice_platform.update_assistant(
-            row["platform_assistant_id"],
-            name=row["name"],
-            system_prompt=row["system_prompt"],
-            disclosure_script=row["disclosure_script"],
-            voice_id=row.get("voice_id"),
-            enabled_tools=voice_script.enabled_tools(row.get("data_access")),
-        )
+        await voice_platform.update_assistant(row["platform_assistant_id"], **_for_platform(row))
 
     set_etag(response, row)
-    return VoiceAgent.model_validate(row)
+    return _agent(row, seat=await _has_ai_seat(db, profile))
+
+
+@router.put(
+    "/{voice_agent_id}/controllers",
+    response_model=VoiceAgent,
+    summary="Choose who controls a voice agent",
+    description=(
+        "Replaces the people this agent is shared with. They see it and its calls, and with an AI "
+        "seat they change its script and call with it. Admins always can. Requires a role with "
+        "full organization access."
+    ),
+    responses=ERROR_RESPONSES,
+)
+async def share_voice_agent(
+    voice_agent_id: str, body: ControllersUpdate, db: DbDep, admin: AdminDep, response: Response
+) -> VoiceAgent:
+    agent = await db.select("voice_agents", params={"select": "id", "id": f"eq.{voice_agent_id}"})
+    agent.one("Voice agent")
+    current = await db.select(
+        "voice_agent_controllers",
+        params={"select": "user_id", "voice_agent_id": f"eq.{voice_agent_id}"},
+    )
+    before, after = {row["user_id"] for row in current.rows}, set(body.user_ids)
+    # Added first: if one of them is refused, nobody has lost anything.
+    if added := sorted(after - before):
+        await db.insert(
+            "voice_agent_controllers",
+            [
+                {"voice_agent_id": voice_agent_id, "user_id": user_id, "added_by": admin["id"]}
+                for user_id in added
+            ],
+        )
+    if removed := sorted(before - after):
+        await db.delete(
+            "voice_agent_controllers",
+            {"voice_agent_id": f"eq.{voice_agent_id}", "user_id": f"in.({','.join(removed)})"},
+        )
+    return await _read_agent(db, admin, voice_agent_id, response)
 
 
 @router.delete(
@@ -500,6 +692,10 @@ async def delete_voice_agent(
     _admin: AdminDep,
 ) -> Response:
     await soft_delete_guarded(db, "voice_agents", record_id=voice_agent_id, if_match=if_match, what="Voice agent")
+    # Its number is free for another agent, and until then nobody answers it.
+    await db.update(
+        "phone_numbers", {"assigned_voice_agent_id": f"eq.{voice_agent_id}"}, {"assigned_voice_agent_id": None}
+    )
     # The agent is soft-deleted, so its documents do not cascade away -- but nothing can reach
     # them again either, and leaving their embedded text sitting in the vector store is a
     # retention problem rather than a feature. Best-effort: a Qdrant outage must not block the
@@ -516,7 +712,7 @@ async def delete_voice_agent(
 
 @router.get("/{voice_agent_id}/documents", response_model=list[VoiceAgentDocument], responses=ERROR_RESPONSES)
 async def list_documents(
-    voice_agent_id: str, db: DbDep, _perm: Annotated[dict, Depends(require_permission("voice_agents.read"))]
+    voice_agent_id: str, db: DbDep, _perm: ReaderDep
 ) -> list[VoiceAgentDocument]:
     result = await db.select(
         "voice_agent_documents",
@@ -548,9 +744,9 @@ async def upload_document(
     admin_db: AdminDbDep,
     user: CurrentUserDep,
     profile: ProfileDep,
-    _admin: AdminDep,
     file: Annotated[UploadFile, File(description="Pricing sheet, FAQ, or script.")],
 ) -> VoiceAgentDocument:
+    await _controlled_agent(db, profile, voice_agent_id)
     data = await file.read()
     file_url = await voice_agent_service.upload_document(
         voice_agent_id=voice_agent_id,
@@ -610,8 +806,8 @@ async def delete_document(
     document_id: str,
     db: DbDep,
     profile: ProfileDep,
-    _admin: AdminDep,
 ) -> Response:
+    await _controlled_agent(db, profile, voice_agent_id)
     deleted = await db.delete("voice_agent_documents", {"id": f"eq.{document_id}", "voice_agent_id": f"eq.{voice_agent_id}"})
     if deleted.first() is None:
         raise ForbiddenError("You do not have permission to delete this document")
@@ -633,11 +829,11 @@ async def delete_document(
     status_code=status.HTTP_202_ACCEPTED,
     summary="Place an outbound call",
     description=(
-        "Requires a role with full organization access and the org's compliance "
-        "acknowledgment. Blocked (still logged, as `no_consent_blocked`) if the contact has "
-        "not consented to AI calls. Refused with `consent_source_missing` when nobody noted how "
-        "they consented, and with `outside_calling_hours` or `unknown_timezone` by the time of "
-        "day where the contact is."
+        "For the people who control this agent. Blocked (still logged, as `no_consent_blocked`) "
+        "if the contact has not consented to AI calls. Refused with `consent_source_missing` when "
+        "nobody noted how they consented, with `outside_calling_hours` or `unknown_timezone` by "
+        "the time of day where the contact is, and with `call_limit_reached` when the month's "
+        "calls are used up."
     ),
     responses=ERROR_RESPONSES,
 )
@@ -647,123 +843,149 @@ async def place_outbound_call(
     db: DbDep,
     admin_db: AdminDbDep,
     profile: ProfileDep,
-    _perm: Annotated[dict, Depends(require_permission("voice_agents.manage"))],
 ) -> CallSummary:
-    hours = await _require_compliance_ack(db, profile["organization_id"])
-
-    agent_result = await db.select("voice_agents", params={"select": "*", "id": f"eq.{voice_agent_id}"})
-    agent = agent_result.one("Voice agent")
-    if not agent.get("platform_assistant_id"):
-        raise NotConfiguredError("This voice agent has not been set up with the voice platform yet")
-    if not agent.get("phone_number_id"):
-        raise NotConfiguredError("This voice agent has no phone number assigned")
-
+    agent = await _controlled_agent(db, profile, voice_agent_id)
+    # Read with the caller's own rights: a contact or lead they can't see can't be called, and one
+    # of another organization never gets onto a call.
     contact_result = await db.select(
-        "contacts",
-        params={
-            "select": "phone,ai_call_consent,ai_call_consent_source,timezone",
-            "id": f"eq.{body.contact_id}",
-        },
+        "contacts", params={"select": "*,companies(name)", "id": f"eq.{body.contact_id}"}
     )
     contact = contact_result.one("Contact")
-    number_result = await db.select("phone_numbers", params={"select": "e164_number", "id": f"eq.{agent['phone_number_id']}"})
-    from_number = number_result.one("Phone number")["e164_number"]
-
-    # body.lead_id is client-supplied -- validated against this org via db (RLS-scoped) before
-    # it's ever written to the calls row, exactly like contact/agent/number above. Without
-    # this, a lead_id from another organization would still get stored (calls' own
-    # organization_id comes from voice_agents, not from lead_id), and finalize_call() would
-    # then write an activity + notification into that other org's lead timeline.
     if body.lead_id:
-        lead_check = await db.select(
-            "leads", params={"select": "id", "id": f"eq.{body.lead_id}"}
-        )
+        lead_check = await db.select("leads", params={"select": "id", "id": f"eq.{body.lead_id}"})
         if lead_check.first() is None:
             raise ForbiddenError("This lead is not visible to your organization")
-
-    if not contact.get("phone"):
-        raise NotConfiguredError("This contact has no phone number on file")
-
-    if not contact.get("ai_call_consent"):
-        blocked = await admin_db.insert(
-            "calls",
-            {
-                "organization_id": profile["organization_id"],
-                "voice_agent_id": voice_agent_id,
-                "contact_id": body.contact_id,
-                "lead_id": body.lead_id,
-                "direction": "outbound",
-                "status": "no_consent_blocked",
-                "to_number": contact["phone"],
-                "from_number": from_number,
-                "initiated_by": profile["id"],
-            },
-        )
-        row = blocked.one("Call")
-        await finalize_call(admin_db, row)
-        raise ForbiddenError("This contact has not consented to AI calls", code="no_consent")
-    if not contact.get("ai_call_consent_source"):
-        # Recorded before the source was asked for. A consent nobody can prove protects nobody.
-        raise ForbiddenError(
-            "Nobody noted how this contact agreed to AI calls. Add that on the contact first.",
-            code="consent_source_missing",
-        )
-
-    to_number = call_rules.normalize(contact["phone"])
-    call_rules.require_calling_hours(
-        to_number,
-        contact.get("timezone"),
-        start=hours.get("ai_call_hours_start") or call_rules.DEFAULT_START,
-        end=hours.get("ai_call_hours_end") or call_rules.DEFAULT_END,
+    call = await phone.place(
+        admin_db,
+        agent=agent,
+        contact=contact,
+        lead_id=body.lead_id,
+        note=body.context_note,
+        initiated_by=profile["id"],
     )
+    return CallSummary.model_validate(call)
 
-    created = await admin_db.insert(
-        "calls",
-        {
-            "organization_id": profile["organization_id"],
-            "voice_agent_id": voice_agent_id,
-            "contact_id": body.contact_id,
-            "lead_id": body.lead_id,
-            "direction": "outbound",
-            "status": "queued",
-            "to_number": to_number,
-            "from_number": from_number,
-            "initiated_by": profile["id"],
-            # Captured now, because the agent can be re-scripted tomorrow and "what was it told
-            # when it said that?" is the first question asked about a call that went wrong.
-            "script_snapshot": {
-                "script": agent.get("script"),
-                "data_access": agent.get("data_access"),
-                "persona_name": agent.get("persona_name"),
-                "role_title": agent.get("role_title"),
-                "context_note": body.context_note,
-            },
+
+# --- Lists: people an agent calls one after another ----------------------------------------
+
+
+@router.post(
+    "/{voice_agent_id}/call-list",
+    response_model=CallListResult,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Have an agent call several contacts, one after another",
+    description=(
+        "For the people who control this agent. Contacts without a phone number, or without a "
+        "noted consent to AI calls, are left out and named in the answer. The others are called "
+        "within the calling hours where they are, a few at a time, and up to three times if "
+        "nobody answers."
+    ),
+    responses=ERROR_RESPONSES,
+)
+async def create_call_list(
+    voice_agent_id: str, body: CallListCreate, db: DbDep, admin_db: AdminDbDep, profile: ProfileDep
+) -> CallListResult:
+    await _controlled_agent(db, profile, voice_agent_id)
+    await _require_compliance_ack(db, profile["organization_id"])
+    ids = ",".join(dict.fromkeys(body.contact_ids))
+    contacts = await db.select(
+        "contacts",
+        params={
+            "select": "id,full_name,phone,ai_call_consent,ai_call_consent_source",
+            "id": f"in.({ids})",
         },
     )
-    call = created.one("Call")
-
-    try:
-        provider_call_id = await voice_platform.place_outbound_call(
-            platform_assistant_id=agent["platform_assistant_id"],
-            to_number=to_number,
-            from_number=from_number,
-            metadata={
-                "call_id": call["id"],
-                "voice_agent_id": voice_agent_id,
-                "organization_id": profile["organization_id"],
-                "lead_id": body.lead_id,
-                "context_note": body.context_note,
-            },
-        )
-    except Exception:
-        # Otherwise this row sits at "queued" indefinitely -- visible in the call log as if
-        # still pending -- until the worker's hourly stale-call reconciliation catches it.
-        await admin_db.update(
-            "calls", {"id": f"eq.{call['id']}"}, {"status": "failed", "outcome": "Could not reach the voice platform"}
-        )
-        raise
-
-    updated = await admin_db.update(
-        "calls", {"id": f"eq.{call['id']}"}, {"provider_call_id": provider_call_id, "status": "ringing"}
+    leads = await db.select(
+        "leads",
+        params={
+            "select": "id,primary_contact_id",
+            "primary_contact_id": f"in.({ids})",
+            "order": "updated_at.asc,id.asc",
+        },
     )
-    return CallSummary.model_validate(updated.one("Call"))
+    lead_of = {row["primary_contact_id"]: row["id"] for row in leads.rows}
+    added, skipped = 0, []
+    for contact in contacts.rows:
+        reason = None
+        if not contact.get("phone"):
+            reason = "No phone number"
+        elif not contact.get("ai_call_consent"):
+            reason = "Has not agreed to AI calls"
+        elif not contact.get("ai_call_consent_source"):
+            reason = "Nobody noted how they agreed to AI calls"
+        elif not await phone.enqueue(
+            admin_db,
+            agent_id=voice_agent_id,
+            contact_id=contact["id"],
+            lead_id=lead_of.get(contact["id"]),
+            reason="list",
+            note=body.note,
+            due_at=body.start_at,
+            created_by=profile["id"],
+        ):
+            reason = "Is waiting for a call already"
+        if reason:
+            skipped.append(
+                {"contact_id": contact["id"], "full_name": contact.get("full_name") or "", "reason": reason}
+            )
+        else:
+            added += 1
+    return CallListResult(added=added, skipped=skipped)
+
+
+@router.get(
+    "/{voice_agent_id}/call-list",
+    response_model=Page[WaitingCall],
+    summary="Who an agent is going to call, and what became of the others",
+    responses=ERROR_RESPONSES,
+)
+async def read_call_list(
+    voice_agent_id: str,
+    db: DbDep,
+    page: PageParamsDep,
+    _perm: ReaderDep,
+    waiting: Annotated[bool, Query(description="Only those who are still to be called.")] = False,
+) -> Page[WaitingCall]:
+    params = {
+        "select": "*,contacts(full_name)",
+        "voice_agent_id": f"eq.{voice_agent_id}",
+        "order": "due_at.asc,id.asc" if waiting else "updated_at.desc,id.desc",
+        "limit": str(page.limit),
+        "offset": str(page.offset),
+    }
+    if waiting:
+        params["status"] = "in.(waiting,calling)"
+    result = await db.select("call_queue", params=params, count=True)
+    rows = [
+        WaitingCall.model_validate(
+            {**row, "contact_name": (row.get("contacts") or {}).get("full_name") or ""}
+        )
+        for row in result.rows
+    ]
+    return Page.build(rows, page, result.count)
+
+
+@router.delete(
+    "/{voice_agent_id}/call-list",
+    response_model=CancelledCalls,
+    summary="Take people off an agent's list",
+    description="Everyone who is still waiting, or one of them. Calls under way go on.",
+    responses=ERROR_RESPONSES,
+)
+async def cancel_call_list(
+    voice_agent_id: str,
+    db: DbDep,
+    admin_db: AdminDbDep,
+    profile: ProfileDep,
+    entry_id: Annotated[str | None, Query(description="Only this one.")] = None,
+) -> CancelledCalls:
+    agent = await _controlled_agent(db, profile, voice_agent_id)
+    params = {
+        "voice_agent_id": f"eq.{agent['id']}",
+        "organization_id": f"eq.{profile['organization_id']}",
+        "status": "eq.waiting",
+    }
+    if entry_id:
+        params["id"] = f"eq.{entry_id}"
+    result = await admin_db.update("call_queue", params, {"status": "cancelled"})
+    return CancelledCalls(cancelled=len(result.rows))

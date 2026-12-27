@@ -27,6 +27,7 @@ export function BillingSummaryCard() {
             <Badge variant="outline">{planLabel(data)}</Badge>
             <span className="text-muted-foreground">
               {data.seats_used} of {data.seat_limit} seats in use
+              {data.access === "paid" && data.ai_seat_limit > 0 ? `, ${data.ai_seats_used} of ${data.ai_seat_limit} with AI` : ""}
             </span>
           </div>
         )}

@@ -42,7 +42,7 @@ export function LegalView({ slug }: { slug: LegalSlug }) {
     <div className="min-h-screen bg-[hsl(var(--canvas))] print:bg-white">
       <header className="sticky top-0 z-10 border-b border-border bg-card/95 backdrop-blur print:hidden">
         <div className="flex flex-wrap items-center gap-x-6 px-4 lg:px-6">
-          <Link href="/" className="py-3 text-[15px] font-semibold tracking-tight">Dracara Growth OS</Link>
+          <Link href="/" className="py-3 text-[15px] font-semibold tracking-tight">CRM Lite</Link>
           <nav aria-label="Legal" className="-mb-px flex gap-5 overflow-x-auto text-sm">
             {LEGAL_PAGES.map((page) => (
               <Link
@@ -130,7 +130,7 @@ function Contact({ legal }: { legal: LegalDocuments }) {
     <div className={cn("space-y-6 text-sm leading-6", enter)}>
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Contact</h1>
-        <p className="text-muted-foreground">This is who runs Dracara Growth OS here.</p>
+        <p className="text-muted-foreground">This is who runs CRM Lite here.</p>
       </div>
       <ul className="grid gap-3 md:grid-cols-3">
         {facts.map(({ icon: Icon, title, text }) => (
@@ -143,7 +143,7 @@ function Contact({ legal }: { legal: LegalDocuments }) {
       <section className="max-w-5xl space-y-1">
         <h2 className="text-lg font-semibold">Did you get a call or an email from one of our customers?</h2>
         <p>
-          The companies that use Dracara decide themselves whom they contact. Please ask that company first. If you do not know
+          The companies that use CRM Lite decide themselves whom they contact. Please ask that company first. If you do not know
           which one it was, or want no more calls, write to {mail} with your phone number or address, and we take care of it.
         </p>
       </section>

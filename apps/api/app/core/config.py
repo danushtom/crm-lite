@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # --- Service identity -------------------------------------------------
-    project_name: str = Field(default="Dracara Growth OS API", validation_alias="PROJECT_NAME")
+    project_name: str = Field(default="CRM Lite API", validation_alias="PROJECT_NAME")
     environment: str = Field(default="development", validation_alias="ENVIRONMENT")
     debug: bool = Field(default=False, validation_alias="DEBUG")
     log_level: str = Field(default="INFO", validation_alias="LOG_LEVEL")
@@ -55,10 +55,14 @@ class Settings(BaseSettings):
     )
     #: Standard Webhooks signing secret ("whsec_..."), from the Dodo dashboard's webhook page.
     dodo_webhook_secret: str = Field(default="", validation_alias="DODO_PAYMENTS_WEBHOOK_SECRET")
-    #: One per-seat recurring product per tier, created in the Dodo dashboard.
+    #: One product per tier, with a meter on Scale -- see "Setting up billing" in SETUP.md.
     dodo_product_starter: str = Field(default="", validation_alias="DODO_PRODUCT_STARTER")
     dodo_product_growth: str = Field(default="", validation_alias="DODO_PRODUCT_GROWTH")
     dodo_product_scale: str = Field(default="", validation_alias="DODO_PRODUCT_SCALE")
+    #: Add-ons on those products: every person after the first, and the people with AI.
+    dodo_addon_person: str = Field(default="", validation_alias="DODO_ADDON_PERSON")
+    dodo_addon_ai_growth: str = Field(default="", validation_alias="DODO_ADDON_AI_GROWTH")
+    dodo_addon_ai_scale: str = Field(default="", validation_alias="DODO_ADDON_AI_SCALE")
 
     # --- Legal --------------------------------------------------------------
     #: Who runs this deployment, as the terms and the privacy policy have to say. All four of
@@ -105,11 +109,16 @@ class Settings(BaseSettings):
     voice_platform_api_base: str = Field(
         default="https://api.vapi.ai", validation_alias="VOICE_PLATFORM_API_BASE"
     )
+    #: The model that talks on the phone, by its name at the voice platform.
+    voice_model: str = Field(default="gpt-4o", validation_alias="VOICE_MODEL")
     voice_platform_webhook_secret: str = Field(
         default="", validation_alias="VOICE_PLATFORM_WEBHOOK_SECRET"
     )
     twilio_account_sid: str = Field(default="", validation_alias="TWILIO_ACCOUNT_SID")
     twilio_auth_token: str = Field(default="", validation_alias="TWILIO_AUTH_TOKEN")
+    #: Lets every workspace on this server connect numbers of the account above. Right when all of
+    #: them are yours; wrong for paying strangers, who could then take each other's numbers.
+    twilio_shared: bool = Field(default=False, validation_alias="TWILIO_SHARED")
     #: Publicly reachable base URL for this API (e.g. an ngrok tunnel in dev, the real domain
     #: in production) -- used to build the webhook URL handed to the voice platform. Calls and
     #: assistant creation fail loudly via NotConfiguredError-style checks if this is unset and

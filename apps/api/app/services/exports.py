@@ -29,7 +29,7 @@ _MAX_FILES_BYTES = 500 * 1024 * 1024
 
 #: Of no use elsewhere, or a secret.
 _LEFT_OUT = frozenset(
-    {"organization_id", "google_access_token", "google_refresh_token", "script_snapshot", "dedupe_key"}
+    {"organization_id", "google_access_token", "google_refresh_token", "script_snapshot", "dedupe_key", "phone_key"}
 )
 
 #: What a workspace consists of: file name -> (table, columns, order).
@@ -44,6 +44,9 @@ WORKSPACE_TABLES: dict[str, tuple[str, str, str]] = {
     "meetings": ("meetings", "*", "scheduled_at.asc,id.asc"),
     "activities": ("activities", "*", "performed_at.asc,id.asc"),
     "calls": ("calls", "*", "created_at.asc,id.asc"),
+    "prices talked about": ("call_offers", "*", "created_at.asc,id.asc"),
+    "calls waiting": ("call_queue", "*", "created_at.asc,id.asc"),
+    "call minutes": ("call_usage", "*", "occurred_at.asc,call_id.asc"),
     "ai agents": ("voice_agents", "*", "created_at.asc,id.asc"),
     "ai agent documents": ("voice_agent_documents", "*", "created_at.asc,id.asc"),
     "team": (

@@ -8,7 +8,7 @@ nobody knows which is right. A number that says nothing about where it is, is no
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import phonenumbers
@@ -58,6 +58,29 @@ def zones(number: str, contact_timezone: str | None) -> list[str]:
         return [contact_timezone]
     found = number_zones.time_zones_for_number(phonenumbers.parse(number, None))
     return [z for z in found if z != number_zones.UNKNOWN_TIMEZONE]
+
+
+def next_opening(
+    number: str,
+    contact_timezone: str | None,
+    *,
+    start: int = DEFAULT_START,
+    end: int = DEFAULT_END,
+    now: datetime | None = None,
+) -> datetime | None:
+    """The next moment at which :func:`require_calling_hours` lets a call through, to the quarter
+    of an hour. None if there is none within two days, or nobody knows where they are."""
+    moment = (now or _now()).replace(second=0, microsecond=0)
+    moment += timedelta(minutes=-moment.minute % 15)
+    for _ in range(4 * 48):
+        try:
+            require_calling_hours(number, contact_timezone, start=start, end=end, now=moment)
+            return moment
+        except ConflictError as exc:
+            if exc.code != "outside_calling_hours":
+                return None
+        moment += timedelta(minutes=15)
+    return None
 
 
 def require_calling_hours(

@@ -1,0 +1,40 @@
+---
+import { Image } from "astro:assets";
+import Page from "../layouts/Page.astro";
+import { brand, company } from "../settings";
+import opportunities from "../assets/shots/opportunities.webp";
+import lead from "../assets/shots/lead.webp";
+import script from "../assets/shots/script.webp";
+import dashboard from "../assets/shots/dashboard.webp";
+const texts = [
+  ["In one line", "CRM Lite, by Dracara, gives software agencies AI agents that answer the phone and book meetings, and a CRM that keeps every deal moving."],
+  ["In 50 words", "CRM Lite is made for agencies that sell software projects: few deals, large ones, over months. It keeps follow-ups from slipping, proposals in order and clients' history in one place. AI phone agents answer calls day and night, ring leads back and book meetings, and AI prepares calls and drafts proposals."],
+  ["In 100 words", "CRM Lite is made by Dracara for agencies and studios that sell software projects. Most of their deals aren't refused, they go quiet. CRM Lite notices: every morning it shows who is waiting for an answer, and it warns when nobody has spoken to a client for two weeks. Proposals keep their versions, and everything a client said stays on one timeline, up to the handover to delivery. AI phone agents answer calls day and night, ring leads back, find out what they need and book the meeting, with a script that the agency wrote. Every call leaves a summary and the next step. AI also researches companies, prepares calls and writes first drafts of proposals."],
+];
+const colours = [["Pulse blue", "#1D4FD8"], ["Night", "#0A1128"], ["Mist", "#F1F5FD"], ["Nudge", "#FFD54A"]];
+const shots = [["Pipeline", opportunities], ["Lead", lead], ["AI agent", script], ["Dashboard", dashboard]] as const;
+---
+<Page>
+  <header class="wrap page-head"><h1>Press and brand</h1><p class="lead-text">Use these in articles, talks and app directories, without asking.</p></header>
+  <section class="wrap" style="padding-bottom: 72px">
+    <h2 style="margin-bottom: 24px">Short texts</h2>
+    <table class="stack"><tbody>{texts.map(([n, t]) => <tr><th scope="row">{n}</th><td>{t}</td></tr>)}</tbody></table>
+  </section>
+  <section class="wrap" style="padding-bottom: 72px">
+    <h2 style="margin-bottom: 24px">Logo and colours</h2>
+    <div class="facts">
+      <div><img src="/press/crm-lite-mark.svg" width="120" height="120" alt="CRM Lite logo: a half circle that sends out two arcs, like a call, on a blue square" /><p style="margin-top: 14px"><a href="/press/crm-lite-mark.svg" download>CRM Lite as SVG</a><br /><a href="/press/dracara-mark.svg" download>Dracara as SVG</a></p></div>
+      <div class="prose"><p>Leave a quarter of its width free around the logo. Don't tilt it, recolour it or put it on a busy picture. The app is called CRM Lite, in two words. The company that makes it is Dracara, whose half circle is part of the logo.</p></div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px">{colours.map(([n, c]) => <div><div style={`height: 56px; border-radius: 10px; border: 1px solid var(--line); background: ${c}`}></div><p class="note">{n}<br />{c}</p></div>)}</div>
+    </div>
+  </section>
+  <section class="wrap" style="padding-bottom: 72px">
+    <h2 style="margin-bottom: 8px">Screenshots</h2><p class="note" style="margin-bottom: 24px">All people and companies in them are made up.</p>
+    <div class="facts two-wide">{shots.map(([n, s]) => <a href={s.src} download={`crm-lite-${n.toLowerCase().replace(" ", "-")}.webp`}><span class="shot" style="display: block"><Image src={s} alt={`CRM Lite: ${n}`} width={960} /></span><span class="note">{n}, {s.width} by {s.height} pixels</span></a>)}</div>
+  </section>
+  <section class="wrap prose" style="padding-bottom: 96px">
+    <h2>Questions from the press</h2>
+    <p>Write to <a href={`mailto:${company.email}?subject=Press`}>{company.email}</a>.</p>
+    <p>{brand.name} was first published in December 2026.</p>
+  </section>
+</Page>

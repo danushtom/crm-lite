@@ -1,0 +1,108 @@
+---
+import "@fontsource-variable/outfit/index.css";
+import "../styles/site.css";
+import "../styles/motion.css";
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import Motion from "../components/Motion.astro";
+import { announcement, app, brand, company, googleVerification, gtm, plausible } from "../settings";
+import { PAGES, pictureOf } from "../pages";
+
+interface Props {
+  title?: string;
+  description?: string;
+  /** Without menu and footer links, for pages behind ads. */
+  bare?: boolean;
+  hidden?: boolean;
+  data?: object[];
+  article?: { date: Date; updated?: Date };
+}
+const asked = Astro.url.pathname.replace(/(\/index)?\.html$|\/$/, "") || "/";
+// In the preview, "page not found" is shown under the address that was asked for, which has no entry.
+const path = Astro.props.title || PAGES[asked] ? asked : "/404";
+const { bare = false, hidden = false, data = [], article } = Astro.props;
+const title = Astro.props.title ?? PAGES[path].title;
+const description = Astro.props.description ?? PAGES[path].description;
+const full = path === "/" || title.includes(brand.name) ? title : `${title} | ${brand.name}`;
+const address = new URL(path, Astro.site).href;
+const picture = new URL(pictureOf(path), Astro.site).href;
+
+// "Home > Features > Boards", as search engines show it.
+const parts = path.split("/").filter(Boolean);
+const trail = parts.length > 1 && !bare ? [{
+  "@type": "BreadcrumbList",
+  itemListElement: parts.map((_, i) => ({
+    "@type": "ListItem",
+    position: i + 1,
+    name: i === parts.length - 1 ? title : PAGES[`/${parts.slice(0, i + 1).join("/")}`]?.title,
+    item: new URL(parts.slice(0, i + 1).join("/"), Astro.site).href,
+  })),
+}] : [];
+const about = {
+  "@type": "Organization",
+  "@id": new URL("/#company", Astro.site).href,
+  name: company.name,
+  url: company.site,
+  logo: new URL("/favicon.svg", Astro.site).href,
+  email: company.email,
+};
+const graph = { "@context": "https://schema.org", "@graph": [about, ...trail, ...data] };
+---
+<!doctype html>
+<html lang="en" data-app={app || undefined}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>{full}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={address} />
+    {hidden && <meta name="robots" content="noindex" />}
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="alternate" type="application/rss+xml" title={`${brand.name} blog`} href="/rss.xml" />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <meta name="theme-color" content={brand.theme} />
+    <meta property="og:type" content={article ? "article" : "website"} />
+    <meta property="og:site_name" content={brand.name} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={address} />
+    <meta property="og:image" content={picture} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    {article && <meta property="article:published_time" content={article.date.toISOString()} />}
+    {article?.updated && <meta property="article:modified_time" content={article.updated.toISOString()} />}
+    {googleVerification && <meta name="google-site-verification" content={googleVerification} />}
+    <script is:inline type="application/ld+json" set:html={JSON.stringify(graph).replaceAll("<", "\\u003c")} />
+    {/* Pages are made ready while somebody points at a link. Only those that are opened count as a visit. */}
+    {plausible.domain && (
+      <script is:inline define:vars={plausible}>
+        const count = () => {
+          const script = Object.assign(document.createElement("script"), { src });
+          script.dataset.domain = domain;
+          document.head.append(script);
+        };
+        if (document.prerendering) document.addEventListener("prerenderingchange", count, { once: true });
+        else count();
+      </script>
+    )}
+    <Motion />
+  </head>
+  <body>
+    <a class="skip" href="#content">Skip to the content</a>
+    {announcement.text && !bare && <p class="announce">{announcement.text} {announcement.link && <a href={announcement.link} data-event="Announcement">{announcement.button}</a>}</p>}
+    <Header bare={bare} />
+    <main id="content"><slot /></main>
+    <Footer bare={bare} />
+    {gtm && (
+      <div class="consent" data-consent={gtm} role="region" aria-label="Cookies" hidden>
+        <p>May we use cookies to see which of our ads work? The site is the same either way. <a href="/notice#cookies">What that means</a></p>
+        <button class="button quiet" data-choice="no">No</button>
+        <button class="button quiet" data-choice="yes">Yes, that is fine</button>
+      </div>
+    )}
+    <script>import "../scripts/site";</script>
+  </body>
+</html>

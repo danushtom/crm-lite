@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Dracara Growth OS: a multi-tenant deal-flow CRM for software services agencies (lead pipeline, opportunities, proposals, follow-ups, AI voice calling). Turborepo monorepo: `apps/web` (Next.js 15), `apps/api` (FastAPI), `apps/worker` (Celery), `packages/types`, `packages/ui`, `packages/scoring`, `packages/billing`, `packages/ai`, backed by Supabase (Postgres + RLS + Auth + Storage). See `README.md` for the feature/tech overview, `SETUP.md` for full environment setup, and `tdd.md` for the complete design record (§23 is a changelog of everything shipped since the original v1.0 scope — read it before trusting anything else in that document, since several earlier sections are now stale and §23.5 lists which ones).
+CRM Lite: a multi-tenant deal-flow CRM for software services agencies (lead pipeline, opportunities, proposals, follow-ups, AI voice calling). Turborepo monorepo: `apps/web` (Next.js 15), `apps/api` (FastAPI), `apps/worker` (Celery), `apps/site` (the public website, Astro, static), `packages/types`, `packages/ui`, `packages/scoring`, `packages/billing`, `packages/ai`, backed by Supabase (Postgres + RLS + Auth + Storage). See `README.md` for the feature/tech overview, `SETUP.md` for full environment setup, and `tdd.md` for the complete design record (§23 is a changelog of everything shipped since the original v1.0 scope — read it before trusting anything else in that document, since several earlier sections are now stale and §23.5 lists which ones).
 
 ## Commands
 
@@ -42,6 +42,10 @@ apps/api/.venv/Scripts/python -m pytest packages/ai/tests -q
 # What the legal_safety migration promises, on a Postgres in memory (never on a real one)
 npm install --no-save --prefix supabase/tests @electric-sql/pglite && node supabase/tests/legal_safety.mjs
 
+# Public website (from repo root). `check` reads dist/, so build first; it also fails when the
+# prices on the site differ from packages/billing.
+pnpm --filter site build && pnpm --filter site check
+
 # Database migrations
 supabase db push --dry-run    # review before applying
 supabase db push              # migrations are forward-only: fix a mistake with a new one, never by editing an applied file
@@ -75,13 +79,15 @@ Outbound calling has two independent gates before a call is placed: a per-contac
 
 **`voice_agents.data_access` is enforced in the dispatcher, not in the tool declarations.** `voice_tools.dispatch()` reads the policy from the agent row that the *resolved call row* points at (never from the payload, same rule as `organization_id`) and refuses a disabled tool before it does any work. Filtering `TOOL_DEFINITIONS` in `voice_platform` is usability, not security: a tool call can arrive for a tool that was never declared. `get_lead_context` is additionally filtered field-by-field against `data_access.lead_fields`, and reads only the tables a chosen field needs. `ALWAYS_ON_TOOLS` (`check_consent`, `log_call_outcome`) are deliberately not an organization's choice — an agent that cannot check consent would call people who refused.
 
-**An agent's behaviour is compiled, never client-written.** `voice_agents.script` (structured JSONB: goal, opening, talking points, questions, objections, must/never, closing, tone) is the source of truth; `system_prompt` is the output of `dracara_ai.voice_script.compile_prompt()` and is not writable through the API. `HARD_RULES` is emitted *after* the client's own words and introduced as overriding them, which is what stops a creative script removing "say you are an AI if asked" or "never quote a price you cannot look up". The "what you can do" section is generated from the same enabled-tool set that is declared to the platform, so the prompt can never offer a tool the agent does not have. Add a new goal/tone/tool/lead field in `voice_script.py` only — the API's schemas build their `Literal`s from those dicts, and the UI's labels key off them.
+**Who may do what with an agent** is decided in the database (`can_see_agent()`, `can_control_agent()`, `guard_agent_settings()` in `20261226000000_ai_seats_and_calls.sql`): admins, and the people in `voice_agent_controllers`, who also need an AI seat to change or call. Prices, limits, phone number and handoff number are for admins. The endpoints repeat it only to give a reason instead of a 404.
 
-**`voice_agents.data_access` is enforced in the dispatcher, not in the tool declarations.** `voice_tools.dispatch()` reads the policy from the agent row that the *resolved call row* points at (never from the payload, same rule as `organization_id`) and refuses a disabled tool before it does any work. Filtering `TOOL_DEFINITIONS` in `voice_platform` is usability, not security: a tool call can arrive for a tool that was never declared. `get_lead_context` is additionally filtered field-by-field against `data_access.lead_fields`, and reads only the tables a chosen field needs. `ALWAYS_ON_TOOLS` (`check_consent`, `log_call_outcome`) are deliberately not an organization's choice — an agent that cannot check consent would call people who refused.
+**Every call goes through `app/services/phone.py`**, which runs as the service role: `place()`, `answer()` (the platform's `assistant-request` for an incoming call), `finish()`, the queue and `catch_up()`. Start a call only with the `open_call` database function (limits and the row in one step) and end it only with `finish()` (`close_call`: once, with its minutes on the bill). Tool arguments never decide whose data is used: the webhook puts in `call_id`, `lead_id` and `contact_id` itself.
+
+**Prices are decided by `app/services/negotiation.py`, not by the model.** The lowest price must never get into a prompt, a tool result or `script_snapshot`; `tests/test_negotiation.py` checks that.
 
 ### Deleting is real, and new functions are public by default
 
-`20261225000000_legal_safety.sql` holds terms, consent, account and workspace deletion, and retention. Three rules follow from it. A new table with an `organization_id` must be added to `purge_organization()`, and one that names a person to `forget_user()`; `supabase/tests/legal_safety.mjs` fails if a deleted workspace leaves rows behind. Whatever lives outside Postgres (files, vectors, recordings) is noted in `erasures` in the same transaction and deleted by `apps/worker/privacy_jobs.py`. And the default privileges grant EXECUTE on every new function to `anon` and `authenticated`: a `SECURITY DEFINER` function that changes data needs its own `REVOKE`.
+`20261225000000_legal_safety.sql` holds terms, consent, account and workspace deletion, and retention. Three rules follow from it. A new table with an `organization_id` must be added to `purge_organization()`, or go away with a row that is (`ON DELETE CASCADE`), and one that names a person to `forget_user()`; `supabase/tests/legal_safety.mjs` fails if a deleted workspace leaves rows behind. Whatever lives outside Postgres (files, vectors, recordings) is noted in `erasures` in the same transaction and deleted by `apps/worker/privacy_jobs.py`. And the default privileges grant EXECUTE on every new function to `anon` and `authenticated`: a `SECURITY DEFINER` function that changes data needs its own `REVOKE`.
 
 The texts in `apps/api/app/legal_texts` make promises about what the code does. When a feature sends data somewhere new or keeps it longer, change them in the same commit, add the company to `helpers()` in `app/services/legal.py`, and raise `LEGAL_VERSION`'s default.
 
@@ -115,7 +121,7 @@ Every create/edit form is a slide-in panel built on `EntityDrawer` (`apps/web/co
 
 ### Billing is a commercial gate, not a security boundary
 
-Plans and `entitlements()` live in `packages/billing` (shared by the API and worker, same reasoning as `packages/scoring`). Subscription state is `organization_subscriptions`, which has a member SELECT policy and **no write policies** — only the service role (the Dodo webhook, checkout) writes it; never move plan/status onto a table an admin can update. Writes on the CRM routers go through `plan_gate()` (attached per router in `app/api/v1/router.py`); reads are never gated. A missing subscription row fails open, deliberately. The Dodo webhook resolves the organization from the customer id the API stored, never from payload metadata.
+AI is billed for the people who hold an AI seat (`users.has_ai_seat`, never more than `ai_seats`, kept by the trigger `guard_ai_seat()`), so a router with AI needs `plan_gate(FEATURE_AI, ai_seat=True)`. Calls are billed by the minute from `call_usage`. Plans and `entitlements()` live in `packages/billing` (shared by the API and worker, same reasoning as `packages/scoring`). Subscription state is `organization_subscriptions`, which has a member SELECT policy and **no write policies** — only the service role (the Dodo webhook, checkout) writes it; never move plan/status onto a table an admin can update. Writes on the CRM routers go through `plan_gate()` (attached per router in `app/api/v1/router.py`); reads are never gated. A missing subscription row fails open, deliberately. The Dodo webhook resolves the organization from the customer id the API stored, never from payload metadata.
 
 ### Testing patterns worth reusing
 

@@ -13,6 +13,7 @@ import pytest
 
 from app.core.config import API_V1_PREFIX as V1
 from app.core.config import settings
+from app.core.errors import UpstreamError
 from tests.conftest import FakeResult
 
 ADMIN_ROLE = {"id": "role-admin-1", "name": "Admin", "grants_full_access": True, "role_permissions": []}
@@ -24,10 +25,19 @@ AGENT_ROLE = {
 }
 
 ORG_ACKED = {"id": "org-1", "name": "Acme Inc", "ai_calling_compliance_ack_at": "2026-09-01T00:00:00Z"}
+#: A plan in good standing, on which only chosen people have AI.
+PAID = {
+    "plan": "scale",
+    "status": "active",
+    "seats": 10,
+    "ai_seats": 5,
+    "trial_ends_at": "2026-01-01T00:00:00+00:00",
+}
 ORG_NOT_ACKED = {"id": "org-1", "name": "Acme Inc", "ai_calling_compliance_ack_at": None}
 
 VOICE_AGENT_ROW = {
     "id": "va-1",
+    "organization_id": "org-1",
     "name": "Sales Bot",
     "system_prompt": "You are a helpful sales rep.",
     "direction": "outbound",
@@ -265,6 +275,7 @@ def test_an_admin_can_acknowledge_compliance(authed_client, fake_db, test_user):
 
 #: A San Francisco number whose owner agreed in writing.
 CALLABLE = {
+    "id": "contact-1",
     "phone": "+1 (415) 555-0123",
     "ai_call_consent": True,
     "ai_call_consent_source": "written",
@@ -286,7 +297,7 @@ def _ready_to_call(fake_db, test_user, contact, organization=None):
     fake_db.responses["GET voice_agents"] = FakeResult(VOICE_AGENT_ROW)
     fake_db.responses["GET contacts"] = FakeResult(contact)
     fake_db.responses["GET phone_numbers"] = FakeResult({"e164_number": "+15550001111"})
-    fake_db.responses["POST calls"] = FakeResult({"id": "call-1", **CALL_ROW})
+    fake_db.responses["RPC open_call"] = FakeResult({"call": {"id": "call-1", **CALL_ROW}})
     fake_db.responses["PATCH calls"] = FakeResult({"id": "call-1", **CALL_ROW})
 
 
@@ -320,7 +331,7 @@ def test_nobody_is_called_when_it_would_be_against_the_rules(
 
     assert response.json()["code"] == code, response.text
     assert response.status_code in (403, 409, 422)
-    assert not [c for c in fake_db.calls if c[0] == "POST" and c[1] == "calls"]
+    assert not [c for c in fake_db.calls if c[1] in ("calls", "rpc/open_call") and c[0] == "POST"]
 
 
 def test_a_call_that_is_allowed_goes_to_the_full_number(authed_client, fake_db, test_user, monkeypatch):
@@ -339,19 +350,202 @@ def test_a_call_that_is_allowed_goes_to_the_full_number(authed_client, fake_db, 
     assert dialled == ["+14155550123"]
 
 
-def test_a_non_admin_cannot_place_a_call(authed_client, fake_db, test_user):
+def test_an_agent_that_was_not_shared_does_not_exist_for_others(authed_client, fake_db, test_user):
+    """Row-level security returns no row, and nothing here says that there is one."""
     as_agent(fake_db, test_user)
+    fake_db.responses["GET voice_agents"] = FakeResult([])
 
     response = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "contact-1"})
 
+    assert response.status_code == 404
+    assert not [c for c in fake_db.calls if c[1] == "rpc/open_call"]
+
+
+def test_controlling_a_shared_agent_takes_an_ai_seat(authed_client, fake_db, test_user):
+    as_agent(fake_db, test_user)
+    fake_db.responses["GET voice_agents"] = FakeResult(VOICE_AGENT_ROW)
+    fake_db.responses["GET organization_subscriptions"] = FakeResult(PAID)
+
+    call = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "contact-1"})
+    edit = authed_client.patch(f"{V1}/voice-agents/va-1", headers={"If-Match": '"1"'}, json={"name": "Ada"})
+    seen = authed_client.get(f"{V1}/voice-agents").json()
+
+    assert [call.status_code, edit.status_code] == [402, 402]
+    assert call.json()["code"] == "ai_seat_required"
+    assert seen[0]["can_control"] is False
+
+
+def test_whoever_it_is_shared_with_may_change_the_script_but_not_the_limits(
+    authed_client, fake_db, test_user, monkeypatch
+):
+    monkeypatch.setattr(settings, "voice_platform_api_key", "", raising=False)
+    as_agent(fake_db, test_user)
+    fake_db.responses["GET users"].data[0]["has_ai_seat"] = True
+    fake_db.responses["GET organizations"] = FakeResult(ORG_ACKED)
+    fake_db.responses["GET organization_subscriptions"] = FakeResult(PAID)
+    row = {**VOICE_AGENT_ROW, "platform_assistant_id": None}
+    fake_db.responses["GET voice_agents"] = FakeResult(row)
+    fake_db.responses["PATCH voice_agents"] = FakeResult({**row, "name": "Ada"})
+    headers = {"If-Match": '"1"'}
+
+    script = authed_client.patch(f"{V1}/voice-agents/va-1", headers=headers, json={"name": "Ada"})
+    assert script.status_code == 200, script.text
+    assert script.json()["can_control"] is True
+    for change in (
+        {"monthly_call_limit": None},
+        {"phone_number_id": "pn-2"},
+        {"handoff_number": "+14155550123"},
+        {"negotiation": {"enabled": False}},
+    ):
+        refused = authed_client.patch(f"{V1}/voice-agents/va-1", headers=headers, json=change)
+        assert refused.status_code == 403, change
+
+
+def test_an_admin_shares_an_agent_and_takes_it_back(authed_client, fake_db, test_user):
+    as_admin(fake_db, test_user)
+    fake_db.responses["GET voice_agents"] = FakeResult(
+        {
+            **VOICE_AGENT_ROW,
+            "voice_agent_controllers": [
+                {"created_at": "2026-12-02", "users": {"id": "u-3", "full_name": "Cy", "is_active": True}},
+                {"created_at": "2026-12-01", "users": {"id": "u-2", "full_name": "Bea", "is_active": True}},
+                {"created_at": "2026-11-01", "users": {"id": "u-9", "full_name": "Gone", "is_active": False}},
+            ],
+        }
+    )
+    fake_db.responses["GET voice_agent_controllers"] = FakeResult([{"user_id": "u-1"}, {"user_id": "u-2"}])
+
+    response = authed_client.put(
+        f"{V1}/voice-agents/va-1/controllers", json={"user_ids": ["u-2", "u-3"]}
+    )
+
+    assert response.status_code == 200, response.text
+    assert [c["full_name"] for c in response.json()["controllers"]] == ["Bea", "Cy"]
+    writes = [(c[0], c[2]) for c in fake_db.calls if c[1] == "voice_agent_controllers" and c[0] != "GET"]
+    assert [w[0] for w in writes] == ["POST", "DELETE"]
+    assert writes[0][1]["payload"] == [{"voice_agent_id": "va-1", "user_id": "u-3", "added_by": test_user.sub}]
+    assert writes[1][1]["params"]["user_id"] == "in.(u-1)"
+
+
+def test_only_an_admin_shares_an_agent(authed_client, fake_db, test_user):
+    as_agent(fake_db, test_user)
+
+    response = authed_client.put(f"{V1}/voice-agents/va-1/controllers", json={"user_ids": []})
+
     assert response.status_code == 403
+
+
+def test_a_used_up_limit_stops_the_call_and_says_so(authed_client, fake_db, test_user, monkeypatch):
+    async def never(**_kwargs):
+        raise AssertionError("the call was placed")
+
+    monkeypatch.setattr("app.services.voice_platform.place_outbound_call", never)
+    _ready_to_call(fake_db, test_user, CALLABLE)
+    fake_db.responses["RPC open_call"] = FakeResult({"refused": "workspace", "used": 40, "limit": 40})
+
+    response = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "contact-1"})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "call_limit_reached"
+    assert "limit of 40 calls" in response.json()["detail"]
+
+
+# --- Phone numbers -------------------------------------------------------------------
+
+TWILIO = {"twilio_account_sid": "AC" + "0" * 32, "twilio_auth_token": "made-up-token"}
+
+
+def test_connecting_a_number_hands_it_to_the_platform_and_keeps_no_token(
+    authed_client, fake_db, test_user, monkeypatch
+):
+    sent = {}
+
+    async def connect(**kwargs):
+        sent.update(kwargs)
+        return "platform-number-1"
+
+    monkeypatch.setattr("app.services.voice_platform.connect_number", connect)
+    as_admin(fake_db, test_user)
+    row = {"id": "pn-1", "e164_number": "+14155550100", "provider": "twilio"}
+    fake_db.responses["POST phone_numbers"] = FakeResult(row)
+    fake_db.responses["PATCH phone_numbers"] = FakeResult({**row, "platform_number_id": "platform-number-1"})
+
+    response = authed_client.post(
+        f"{V1}/voice-agents/phone-numbers", json={"e164_number": "+1 415 555 0100", **TWILIO}
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["connected"] is True
+    assert sent["auth_token"] == "made-up-token" and sent["e164_number"] == "+14155550100"
+    assert "made-up-token" not in str(fake_db.calls) + response.text
+
+
+@pytest.mark.parametrize("body", [{}, {"twilio_account_sid": "AC" + "0" * 32}, {**TWILIO, "twilio_account_sid": "x"}])
+def test_a_number_needs_its_twilio_account(authed_client, fake_db, test_user, monkeypatch, body):
+    """This server's own account is not lent to workspaces unless its operator says so."""
+    monkeypatch.setattr(settings, "twilio_account_sid", "AC-server")
+    monkeypatch.setattr(settings, "twilio_auth_token", "server-token")
+    as_admin(fake_db, test_user)
+
+    response = authed_client.post(
+        f"{V1}/voice-agents/phone-numbers", json={"e164_number": "+14155550100", **body}
+    )
+
+    assert response.status_code == 422
+    assert not [c for c in fake_db.calls if c[1] == "phone_numbers"]
+
+
+def test_a_number_the_platform_refuses_is_not_left_behind(authed_client, fake_db, test_user, monkeypatch):
+    async def refuse(**_kwargs):
+        raise UpstreamError("no")
+
+    monkeypatch.setattr("app.services.voice_platform.connect_number", refuse)
+    as_admin(fake_db, test_user)
+    fake_db.responses["POST phone_numbers"] = FakeResult({"id": "pn-1", "e164_number": "+14155550100"})
+
+    response = authed_client.post(
+        f"{V1}/voice-agents/phone-numbers", json={"e164_number": "+14155550100", **TWILIO}
+    )
+
+    assert response.status_code == 502
+    assert [c[2]["params"] for c in fake_db.calls if c[0] == "DELETE"] == [{"id": "eq.pn-1"}]
+
+
+# --- Lists ---------------------------------------------------------------------------
+
+
+def test_a_list_takes_those_who_agreed_and_names_the_others(authed_client, fake_db, test_user):
+    as_admin(fake_db, test_user)
+    fake_db.responses["GET organizations"] = FakeResult(ORG_ACKED)
+    fake_db.responses["GET voice_agents"] = FakeResult(VOICE_AGENT_ROW)
+    yes = {"ai_call_consent": True, "ai_call_consent_source": "written", "phone": "+1"}
+    fake_db.responses["GET contacts"] = FakeResult(
+        [
+            {"id": "c-1", "full_name": "Ann", **yes},
+            {"id": "c-2", "full_name": "Ben", **yes, "phone": None},
+            {"id": "c-3", "full_name": "Cat", **yes, "ai_call_consent": False},
+            {"id": "c-4", "full_name": "Dan", **yes, "ai_call_consent_source": None},
+        ]
+    )
+    fake_db.responses["GET leads"] = FakeResult([{"id": "lead-1", "primary_contact_id": "c-1"}])
+
+    response = authed_client.post(
+        f"{V1}/voice-agents/va-1/call-list",
+        json={"contact_ids": ["c-1", "c-2", "c-3", "c-4"], "note": "Is it on again?"},
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["added"] == 1
+    assert [s["full_name"] for s in response.json()["skipped"]] == ["Ben", "Cat", "Dan"]
+    (queued,) = [c[2]["payload"] for c in fake_db.calls if c[0] == "POST" and c[1] == "call_queue"]
+    assert (queued["contact_id"], queued["lead_id"], queued["note"]) == ("c-1", "lead-1", "Is it on again?")
 
 
 def test_an_outbound_call_is_blocked_without_consent(authed_client, fake_db, test_user):
     as_admin(fake_db, test_user)
     fake_db.responses["GET organizations"] = FakeResult(ORG_ACKED)
     fake_db.responses["GET voice_agents"] = FakeResult(VOICE_AGENT_ROW)
-    fake_db.responses["GET contacts"] = FakeResult({"phone": "+15551234567", "ai_call_consent": False})
+    fake_db.responses["GET contacts"] = FakeResult({**CALLABLE, "ai_call_consent": False})
     fake_db.responses["GET phone_numbers"] = FakeResult({"e164_number": "+15550001111"})
     fake_db.responses["POST calls"] = FakeResult(
         {"id": "call-1", "organization_id": "org-1", "lead_id": None, "status": "no_consent_blocked"}
@@ -365,15 +559,16 @@ def test_an_outbound_call_is_blocked_without_consent(authed_client, fake_db, tes
     assert calls_insert["status"] == "no_consent_blocked"
 
 
-def test_an_outbound_call_requires_the_agent_to_be_platform_configured(authed_client, fake_db, test_user):
+def test_an_outbound_call_requires_the_agent_to_have_a_number(authed_client, fake_db, test_user):
     as_admin(fake_db, test_user)
     fake_db.responses["GET organizations"] = FakeResult(ORG_ACKED)
-    fake_db.responses["GET voice_agents"] = FakeResult({**VOICE_AGENT_ROW, "platform_assistant_id": None})
+    fake_db.responses["GET voice_agents"] = FakeResult({**VOICE_AGENT_ROW, "phone_number_id": None})
+    fake_db.responses["GET contacts"] = FakeResult(CALLABLE)
 
     response = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "contact-1"})
 
     assert response.status_code == 501
-    assert not [c for c in fake_db.calls if c[0] == "POST" and c[1] == "calls"]
+    assert not [c for c in fake_db.calls if c[1] in ("calls", "rpc/open_call") and c[0] == "POST"]
 
 
 def test_an_outbound_call_requires_the_contact_to_have_a_phone_number(authed_client, fake_db, test_user):
@@ -386,7 +581,7 @@ def test_an_outbound_call_requires_the_contact_to_have_a_phone_number(authed_cli
     response = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "contact-1"})
 
     assert response.status_code == 501
-    assert not [c for c in fake_db.calls if c[0] == "POST" and c[1] == "calls"]
+    assert not [c for c in fake_db.calls if c[1] in ("calls", "rpc/open_call") and c[0] == "POST"]
 
 
 def test_a_lead_id_from_another_organization_is_rejected(authed_client, fake_db, test_user):
@@ -406,7 +601,7 @@ def test_a_lead_id_from_another_organization_is_rejected(authed_client, fake_db,
     )
 
     assert response.status_code == 403
-    assert not [c for c in fake_db.calls if c[0] == "POST" and c[1] == "calls"]
+    assert not [c for c in fake_db.calls if c[1] in ("calls", "rpc/open_call") and c[0] == "POST"]
 
 
 def test_a_platform_failure_marks_the_call_failed_not_stuck_queued(authed_client, fake_db, test_user, monkeypatch):
@@ -416,7 +611,7 @@ def test_a_platform_failure_marks_the_call_failed_not_stuck_queued(authed_client
     fake_db.responses["GET voice_agents"] = FakeResult(VOICE_AGENT_ROW)
     fake_db.responses["GET contacts"] = FakeResult(CALLABLE)
     fake_db.responses["GET phone_numbers"] = FakeResult({"e164_number": "+15550001111"})
-    fake_db.responses["POST calls"] = FakeResult({"id": "call-1", "organization_id": "org-1"})
+    fake_db.responses["RPC open_call"] = FakeResult({"call": {**CALL_ROW, "id": "call-1", "organization_id": "org-1"}})
 
     response = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "contact-1"})
 
@@ -583,8 +778,8 @@ def test_narrowing_data_access_rebriefs_the_assistant_with_fewer_tools(
     )
 
     assert response.status_code == 200, response.text
-    assert "book_appointment" not in briefed["enabled_tools"]
-    assert "get_lead_context" in briefed["enabled_tools"]
+    assert "book_appointment" not in briefed["tools"]
+    assert "get_lead_context" in briefed["tools"]
 
 
 def test_the_preview_shows_the_call_without_saving_anything(authed_client, fake_db, test_user):
@@ -654,7 +849,7 @@ def test_an_outbound_call_records_the_script_it_was_placed_with(
     )
     fake_db.responses["GET contacts"] = FakeResult(CALLABLE)
     fake_db.responses["GET phone_numbers"] = FakeResult({"e164_number": "+14155550100"})
-    fake_db.responses["POST calls"] = FakeResult({"id": "call-1", **CALL_ROW})
+    fake_db.responses["RPC open_call"] = FakeResult({"call": {"id": "call-1", **CALL_ROW}})
     fake_db.responses["PATCH calls"] = FakeResult({"id": "call-1", **CALL_ROW})
 
     async def fake_place(**_kwargs):
@@ -665,8 +860,8 @@ def test_an_outbound_call_records_the_script_it_was_placed_with(
     response = authed_client.post(f"{V1}/voice-agents/va-1/calls", json={"contact_id": "c-1"})
 
     assert response.status_code == 202, response.text
-    payload = [c for c in fake_db.calls if c[0] == "POST" and c[1] == "calls"][0][2]["payload"]
-    snapshot = payload["script_snapshot"]
+    payload = [c for c in fake_db.calls if c[1] == "rpc/open_call"][0][2]["payload"]
+    snapshot = payload["p_snapshot"]
     assert snapshot["script"]["closing"] == "Book it."
     assert snapshot["persona_name"] == "Maya"
 

@@ -150,7 +150,13 @@ def require_permission(permission: str):
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def plan_gate(feature: str | None = None):
+NO_AI_SEAT = (
+    "You don't have an AI seat, so this is not switched on for you. "
+    "An admin can give you one under Settings → Team."
+)
+
+
+def plan_gate(feature: str | None = None, *, ai_seat: bool = False):
     """Build a dependency that refuses writes the organization's plan does not cover.
 
     Attached per router in ``app/api/v1/router.py``. Reads are never gated: a lapsed
@@ -158,11 +164,13 @@ def plan_gate(feature: str | None = None):
     can still see the voice agents or AI results it already has. ``feature`` additionally
     requires that plan feature (see ``app.services.billing.PLANS``).
 
+    ``ai_seat`` also requires that the caller is one of the people the organization pays AI for.
+
     Takes ``DbDep`` rather than ``ProfileDep`` on purpose: RLS already narrows
     ``organization_subscriptions`` to the caller's one row, so no profile lookup is needed.
     """
 
-    async def _guard(request: Request, db: DbDep) -> None:
+    async def _guard(request: Request, db: DbDep, user: CurrentUserDep) -> None:
         if request.method in _SAFE_METHODS:
             return
         row = await billing.load_subscription(db)
@@ -181,5 +189,11 @@ def plan_gate(feature: str | None = None):
                 "An admin can upgrade under Settings → Billing.",
                 code="plan_upgrade_required",
             )
+        if ai_seat and ent.access != "trial":
+            found = await db.select(
+                "users", params={"select": "has_ai_seat", "id": f"eq.{user.sub}"}
+            )
+            if not (found.first() or {}).get("has_ai_seat"):
+                raise PaymentRequiredError(NO_AI_SEAT, code="ai_seat_required")
 
     return _guard

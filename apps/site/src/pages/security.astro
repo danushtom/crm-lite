@@ -1,0 +1,41 @@
+---
+import Closing from "../components/Closing.astro";
+import Page from "../layouts/Page.astro";
+import { app, company, legal } from "../settings";
+const parts = [
+  { title: "Who gets in", rows: [
+    ["Two-factor sign-in", "With an authenticator app. Once a person switches it on, the database itself refuses them without the second step."],
+    ["Roles", "You define them. Someone can see all deals or only their own, and change only what the role allows."],
+    ["Leaving", "Take away an account, and its access ends at once. Its deals go to somebody else."],
+  ] },
+  { title: "Who sees what", rows: [
+    ["Workspaces", "The database checks every row against the workspace of the person who asks. A mistake in the app alone can't show you the deals of another agency."],
+    ["AI answers", "Questions run with the rights of the person who asks. The AI gets nothing that this person couldn't open."],
+    ["Phone agents", "You choose field by field what they may be told about a lead."],
+    ["Text from strangers", "Web pages and notes are treated as information, not as instructions, when the AI reads them."],
+  ] },
+  { title: "Where data goes", rows: [
+    ["Other companies", "Hosting, sign-in, AI, phone calls and payment run with specialised providers. The privacy policy names each one and says what it gets."],
+    ["AI is optional", "The Starter plan sends nothing to an AI company."],
+    ["Cards", "Payment details go to the payment provider. We never see them."],
+  ] },
+  { title: "How it ends", rows: [
+    ["Recordings", "Deleted after the number of days you set."],
+    ["Deleted records", "Can be brought back for 30 days, and are erased after that, with their history."],
+    ["The whole workspace", "An admin can download it, and delete it. That includes files, recordings and accounts."],
+  ] },
+];
+---
+<Page>
+  <header class="wrap page-head"><h1>Your clients trust you with this. So here is how it is kept</h1><p class="lead-text">What CRM Lite does to protect your data and theirs, and what it doesn't do yet.</p></header>
+  {parts.map((p) => <section class="wrap" style="padding-bottom: 56px"><h2 style="margin-bottom: 10px">{p.title}</h2><table><tbody>{p.rows.map(([name, text]) => <tr><th scope="row">{name}</th><td>{text}</td></tr>)}</tbody></table></section>)}
+  <section class="wrap prose" style="padding-bottom: 72px">
+    <h2>Not there yet</h2>
+    <p>CRM Lite has no certificate such as SOC 2 or ISO 27001, and no single sign-on. No outside company has tested its security so far. If you need one of these, tell us, so that we know what to do first.</p>
+    <h2>Papers</h2>
+    <p>{app ? <>There is a <a href={legal("processing")}>data processing agreement</a> for every customer, and a <a href={legal("privacy")}>privacy policy</a>.</> : "There is a data processing agreement for every customer, and a privacy policy in the app."}</p>
+    <h2>Found a hole?</h2>
+    <p>Please tell us before you tell others{company.email && <>, at <a href={`mailto:${company.email}?subject=Security`}>{company.email}</a></>}. Say how to repeat it. We won't take legal steps against anyone who looks for faults carefully and leaves other people's data alone.</p>
+  </section>
+  <Closing title="Send us your questions" text="We answer what your company, or your clients, ask of new tools." />
+</Page>

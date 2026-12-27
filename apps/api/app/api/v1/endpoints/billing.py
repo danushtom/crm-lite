@@ -20,6 +20,8 @@ from app.core.errors import ConflictError, NotConfiguredError, UnprocessableErro
 from app.core.rate_limit import limiter
 from app.schemas.billing import (
     BillingOverview,
+    CallBilling,
+    CallUsage,
     ChangePlanRequest,
     ChangePlanResult,
     CheckoutRequest,
@@ -40,6 +42,44 @@ async def _seats_used(db: DbDep) -> int:
     return result.count if result.count is not None else len(result.rows)
 
 
+async def _ai_seats_used(db: DbDep) -> int:
+    result = await db.select(
+        "users",
+        params={
+            "select": "id",
+            "is_active": "eq.true",
+            "has_ai_seat": "eq.true",
+            "limit": "1",
+        },
+        count=True,
+    )
+    return result.count if result.count is not None else len(result.rows)
+
+
+async def _call_billing(db: DbDep) -> CallBilling:
+    rows = (await db.rpc("call_usage_this_month")).rows
+    by_direction = {row.get("direction"): row for row in rows}
+    return CallBilling(
+        cents_per_minute=billing.CALL_CENTS_PER_MINUTE,
+        trial_minutes=billing.TRIAL_CALL_MINUTES,
+        incoming=CallUsage.model_validate(by_direction.get("inbound") or {}),
+        outgoing=CallUsage.model_validate(by_direction.get("outbound") or {}),
+    )
+
+
+def _require_fits(body: CheckoutRequest | ChangePlanRequest, *, people: int, with_ai: int) -> None:
+    if body.seats < people:
+        raise UnprocessableError(
+            f"This organization has {people} active users; deactivate some first, or buy at "
+            f"least {people} seats"
+        )
+    if body.ai_seats < with_ai and body.plan != "starter":
+        raise UnprocessableError(
+            f"{with_ai} people have an AI seat; take it from some of them first, or buy at "
+            f"least {with_ai} AI seats"
+        )
+
+
 async def _own_subscription(admin_db: AdminDbDep, organization_id: str) -> dict:
     result = await admin_db.select(
         "organization_subscriptions",
@@ -50,7 +90,7 @@ async def _own_subscription(admin_db: AdminDbDep, organization_id: str) -> dict:
 
 def _plan(plan_id: str) -> billing.Plan:
     plan = billing.PLANS[plan_id]
-    if not billing.product_id(plan):
+    if not billing.is_available(plan):
         raise NotConfiguredError(f"The {plan.name} plan is not configured on this server")
     return plan
 
@@ -81,6 +121,11 @@ async def read_billing(db: DbDep, profile: ProfileDep) -> BillingOverview:
         seats=row.get("seats"),
         seat_limit=ent.seat_limit,
         seats_used=await _seats_used(db),
+        ai_seats=row.get("ai_seats"),
+        ai_seat_limit=ent.ai_seat_limit,
+        ai_seats_used=await _ai_seats_used(db),
+        has_ai_seat=ent.access == "trial" or bool(profile.get("has_ai_seat")),
+        calls=await _call_billing(db) if is_full_access(profile) else None,
         has_subscription=bool(row.get("dodo_subscription_id"))
         and row.get("status") in billing.PAID_STATUSES,
         can_manage=is_full_access(profile),
@@ -90,9 +135,10 @@ async def read_billing(db: DbDep, profile: ProfileDep) -> BillingOverview:
                 id=plan.id,
                 name=plan.name,
                 price_per_seat_usd=plan.price_per_seat_usd,
+                ai_seat_usd=plan.ai_seat_usd,
                 features=sorted(plan.features),
                 description=plan.description,
-                available=bool(billing.product_id(plan)),
+                available=billing.is_available(plan),
             )
             for plan in billing.PLANS.values()
         ],
@@ -125,9 +171,8 @@ async def start_checkout(
     if row.get("dodo_subscription_id") and row.get("status") in billing.PAID_STATUSES:
         raise ConflictError("This organization already has an active subscription; change its plan instead")
 
-    used = await _seats_used(db)
-    if body.seats < used:
-        raise UnprocessableError(f"This organization has {used} active users; buy at least {used} seats")
+    # Nobody has been counted for AI yet: during the trial everyone could use it.
+    _require_fits(body, people=await _seats_used(db), with_ai=0)
 
     customer_id = row.get("dodo_customer_id")
     if not customer_id:
@@ -146,6 +191,7 @@ async def start_checkout(
         customer_id=customer_id,
         plan=plan,
         seats=body.seats,
+        ai_seats=body.ai_seats,
         organization_id=organization_id,
         trial_days=ent.trial_days_left if ent.access == "trial" else 0,
     )
@@ -156,8 +202,11 @@ async def start_checkout(
     "/change-plan",
     response_model=ChangePlanResult,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Change the active subscription's plan or seat count",
-    description="Prorated immediately against the saved payment method.",
+    summary="Change the active subscription's plan, people or AI seats",
+    description=(
+        "Prorated immediately against the saved payment method. Refused when it would leave "
+        "fewer seats, or fewer AI seats, than there are people using them."
+    ),
     responses=ERROR_RESPONSES,
 )
 @limiter.limit("10/minute")
@@ -175,13 +224,11 @@ async def change_plan(
     if not subscription_id or row.get("status") not in billing.PAID_STATUSES:
         raise ConflictError("There is no active subscription to change; start a checkout instead")
 
-    used = await _seats_used(db)
-    if body.seats < used:
-        raise UnprocessableError(
-            f"This organization has {used} active users; deactivate some before dropping to {body.seats} seats"
-        )
+    _require_fits(body, people=await _seats_used(db), with_ai=await _ai_seats_used(db))
 
-    await billing.change_plan(subscription_id=subscription_id, plan=plan, seats=body.seats)
+    await billing.change_plan(
+        subscription_id=subscription_id, plan=plan, seats=body.seats, ai_seats=body.ai_seats
+    )
     return ChangePlanResult(accepted=True)
 
 

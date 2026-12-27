@@ -12,7 +12,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { page } = await params;
   const title = LEGAL_PAGES.find((p) => p.slug === page)?.title;
-  return title ? { title: `${title} · Dracara Growth OS`, description: undefined } : {};
+  return title ? { title: `${title} · CRM Lite`, description: undefined } : {};
 }
 
 /** The terms and everything else that has to be easy to find, signed in or not. */

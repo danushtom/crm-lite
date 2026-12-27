@@ -25,17 +25,19 @@ from typing import Any
 import httpx
 from dracara_billing import (  # noqa: F401 -- re-exported for the API's callers
     ALL_FEATURES,
+    CALL_CENTS_PER_MINUTE,
     FEATURE_AI,
     FEATURE_VOICE_AGENTS,
     PAID_STATUSES,
     PLANS,
+    TRIAL_CALL_MINUTES,
     TRIAL_DAYS,
     TRIAL_SEAT_LIMIT,
     Entitlements,
     Plan,
     entitlements,
 )
-from dracara_billing import parse_instant as _parse_instant
+from dracara_billing import parse_instant
 
 from app.core.config import settings
 from app.core.errors import NotConfiguredError, UpstreamError
@@ -52,6 +54,47 @@ DODO_STATUSES = frozenset(
 def product_id(plan: Plan) -> str:
     """The Dodo product configured for ``plan`` (``DODO_PRODUCT_<PLAN>``), or ""."""
     return getattr(settings, f"dodo_product_{plan.id}", "")
+
+
+def ai_addon_id(plan: Plan) -> str:
+    """The Dodo add-on for an AI seat on ``plan`` (``DODO_ADDON_AI_<PLAN>``), or ""."""
+    return getattr(settings, f"dodo_addon_ai_{plan.id}", "") if plan.features else ""
+
+
+def is_available(plan: Plan) -> bool:
+    """Whether everything the plan needs has been set up at Dodo."""
+    return bool(
+        product_id(plan)
+        and settings.dodo_addon_person
+        and (not plan.features or ai_addon_id(plan))
+    )
+
+
+def _addons(plan: Plan, *, seats: int, ai_seats: int) -> list[dict[str, Any]]:
+    """The product stands for the first person; everyone else and every AI seat is an add-on.
+
+    Not the product's quantity, because people and AI seats are two different numbers, and
+    because Dodo does not say what a quantity above one does to a product with a meter."""
+    wanted = [(settings.dodo_addon_person, seats - 1)]
+    if plan.features:
+        wanted.append((ai_addon_id(plan), ai_seats))
+    return [{"addon_id": addon, "quantity": count} for addon, count in wanted if count > 0]
+
+
+def seats_in(data: dict[str, Any]) -> tuple[int, int]:
+    """(people, AI seats) that a Dodo subscription pays for."""
+    ai_addons = {ai_addon_id(plan) for plan in PLANS.values()} - {""}
+    people = max(1, int(data.get("quantity") or 1))
+    ai_seats = 0
+    for addon in data.get("addons") or []:
+        count = int(addon.get("quantity") or 0)
+        if addon.get("addon_id") == settings.dodo_addon_person:
+            people += count
+        elif addon.get("addon_id") in ai_addons:
+            ai_seats += count
+        else:
+            logger.warning("billing_webhook_unknown_addon addon=%s", addon.get("addon_id"))
+    return people, ai_seats
 
 
 def plan_for_product(dodo_product_id: str | None) -> Plan | None:
@@ -121,11 +164,18 @@ async def create_checkout(
     customer_id: str,
     plan: Plan,
     seats: int,
+    ai_seats: int,
     organization_id: str,
     trial_days: int,
 ) -> str:
     payload: dict[str, Any] = {
-        "product_cart": [{"product_id": product_id(plan), "quantity": seats}],
+        "product_cart": [
+            {
+                "product_id": product_id(plan),
+                "quantity": 1,
+                "addons": _addons(plan, seats=seats, ai_seats=ai_seats),
+            }
+        ],
         "customer": {"customer_id": customer_id},
         "return_url": f"{settings.web_app_origin}/settings/billing?checkout=success",
         # Informational only: the webhook resolves the organization from our own stored
@@ -142,13 +192,15 @@ async def create_checkout(
     return url
 
 
-async def change_plan(*, subscription_id: str, plan: Plan, seats: int) -> None:
+async def change_plan(*, subscription_id: str, plan: Plan, seats: int, ai_seats: int) -> None:
     await _dodo(
         "POST",
         f"/subscriptions/{subscription_id}/change-plan",
         json={
             "product_id": product_id(plan),
-            "quantity": seats,
+            "quantity": 1,
+            # Always all of them: an add-on left out here is removed.
+            "addons": _addons(plan, seats=seats, ai_seats=ai_seats),
             "proration_billing_mode": "prorated_immediately",
         },
     )
@@ -200,8 +252,8 @@ async def apply_subscription_event(admin_db: SupabaseClient, event: dict[str, An
         logger.warning("billing_webhook_unknown_customer customer=%s", customer_id)
         return None
 
-    event_at = _parse_instant(event.get("timestamp")) or datetime.now(timezone.utc)
-    last_at = _parse_instant(row.get("last_event_at"))
+    event_at = parse_instant(event.get("timestamp")) or datetime.now(timezone.utc)
+    last_at = parse_instant(row.get("last_event_at"))
     if last_at is not None and event_at < last_at:
         return None
 
@@ -235,9 +287,13 @@ async def apply_subscription_event(admin_db: SupabaseClient, event: dict[str, An
             changes["plan"] = plan.id
         else:
             logger.warning("billing_webhook_unknown_product product=%s", event_product)
-    quantity = data.get("quantity")
-    if isinstance(quantity, int) and quantity > 0:
-        changes["seats"] = quantity
+    if status in PAID_STATUSES and subscription_id:
+        if "addons" not in data:
+            # Dodo's description of the event does not promise them. Without them ten people
+            # would look like one, so ask instead of guessing. If that fails, so does the
+            # webhook, and Dodo sends it again.
+            data = {**data, **(await _dodo("GET", f"/subscriptions/{subscription_id}"))}
+        changes["seats"], changes["ai_seats"] = seats_in(data)
     if "next_billing_date" in data:
         changes["current_period_end"] = data.get("next_billing_date")
     if "cancel_at_next_billing_date" in data:
@@ -247,4 +303,6 @@ async def apply_subscription_event(admin_db: SupabaseClient, event: dict[str, An
     await admin_db.update(
         "organization_subscriptions", {"organization_id": f"eq.{organization_id}"}, changes
     )
+    # Somebody has to have the AI seats that were just paid for, and nobody more than that.
+    await admin_db.rpc("fit_ai_seats", {"p_org": organization_id})
     return organization_id

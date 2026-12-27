@@ -70,7 +70,7 @@ def test_invalid_signature_is_401(authed_client, monkeypatch):
 def test_org_is_resolved_from_our_own_call_row_not_the_payload(authed_client, fake_db, monkeypatch):
     monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
     fake_db.responses["GET calls"] = FakeResult(
-        {"id": "call-1", "organization_id": "real-org", "lead_id": None, "provider_call_id": None}
+        {"id": "call-1", "organization_id": "real-org", "lead_id": None, "contact_id": "contact-1", "provider_call_id": None}
     )
     fake_db.responses["GET permissions"] = FakeResult([])  # unrelated table, harmless if hit
 
@@ -80,7 +80,7 @@ def test_org_is_resolved_from_our_own_call_row_not_the_payload(authed_client, fa
                 "type": "tool-calls",
                 "call": {"id": "provider-call-xyz", "metadata": {"call_id": "call-1", "organization_id": "attacker-claimed-org"}},
                 "toolCallList": [
-                    {"id": "tc-1", "function": {"name": "check_consent", "arguments": {"contact_id": "contact-1"}}}
+                    {"id": "tc-1", "function": {"name": "check_consent", "arguments": {"contact_id": "someone-else"}}}
                 ],
             }
         }
@@ -95,6 +95,8 @@ def test_org_is_resolved_from_our_own_call_row_not_the_payload(authed_client, fa
     assert response.status_code == 200
     contacts_call = [c for c in fake_db.calls if c[0] == "GET" and c[1] == "contacts"][0]
     assert contacts_call[2]["params"]["organization_id"] == "eq.real-org"
+    # Nor is the model believed about who is on the phone.
+    assert contacts_call[2]["params"]["id"] == "eq.contact-1"
     assert "attacker-claimed-org" not in str(contacts_call[2]["params"])
 
 
@@ -225,7 +227,7 @@ def test_a_tool_call_dispatches_and_answers_in_the_shape_vapi_expects(
 ):
     monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
     fake_db.responses["GET calls"] = FakeResult(
-        {"id": "call-1", "organization_id": "real-org", "voice_agent_id": "va-1"}
+        {"id": "call-1", "organization_id": "real-org", "voice_agent_id": "va-1", "contact_id": "contact-1"}
     )
     fake_db.responses["GET voice_agents"] = FakeResult({"data_access": {"tools": {}}})
     fake_db.responses["GET contacts"] = FakeResult({"ai_call_consent": True})
@@ -245,7 +247,7 @@ def test_the_older_toolcalls_spelling_still_dispatches(authed_client, fake_db, m
     """Belt and braces: an account still sending the previous field name should not go silent."""
     monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
     fake_db.responses["GET calls"] = FakeResult(
-        {"id": "call-1", "organization_id": "real-org", "voice_agent_id": "va-1"}
+        {"id": "call-1", "organization_id": "real-org", "voice_agent_id": "va-1", "contact_id": "contact-1"}
     )
     fake_db.responses["GET voice_agents"] = FakeResult({"data_access": {"tools": {}}})
     fake_db.responses["GET contacts"] = FakeResult({"ai_call_consent": True})
@@ -259,7 +261,7 @@ def test_arguments_arriving_as_a_json_string_are_parsed(authed_client, fake_db, 
     """Tool arguments come from a model, and are sometimes handed over already serialised."""
     monkeypatch.setattr(settings, "voice_platform_webhook_secret", SECRET, raising=False)
     fake_db.responses["GET calls"] = FakeResult(
-        {"id": "call-1", "organization_id": "real-org", "voice_agent_id": "va-1"}
+        {"id": "call-1", "organization_id": "real-org", "voice_agent_id": "va-1", "contact_id": "contact-1"}
     )
     fake_db.responses["GET voice_agents"] = FakeResult({"data_access": {"tools": {}}})
     fake_db.responses["GET contacts"] = FakeResult({"ai_call_consent": True})

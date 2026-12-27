@@ -46,7 +46,13 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/lead-capture", tags=["Lead Capture"])
 
-_KEY_SELECT = "id,name,key,is_active,owner_id,created_at,last_used_at"
+_KEY_SELECT = "id,name,key,is_active,owner_id,call_back_agent_id,created_at,last_used_at"
+
+
+async def _require_own_agent(db: DbDep, agent_id: str | None) -> None:
+    if agent_id:
+        found = await db.select("voice_agents", params={"select": "id", "id": f"eq.{agent_id}"})
+        found.one("Voice agent")
 
 
 @router.post(
@@ -123,6 +129,7 @@ async def list_keys(db: DbDep, _admin: AdminDep) -> list[LeadCaptureKey]:
 async def create_key(
     body: LeadCaptureKeyCreate, db: DbDep, user: CurrentUserDep, _admin: AdminDep
 ) -> LeadCaptureKey:
+    await _require_own_agent(db, body.call_back_agent_id)
     # No "select" here: db.insert takes no query params, so a select key would be sent as a
     # column and PostgREST rejects it ("could not find the 'select' column"). The default
     # representation is the whole row, which already covers _KEY_SELECT.
@@ -132,6 +139,7 @@ async def create_key(
             "name": body.name.strip(),
             "key": capture_service.generate_key(),
             "owner_id": body.owner_id,
+            "call_back_agent_id": body.call_back_agent_id,
             "created_by": user.sub,
         },
     )
@@ -161,6 +169,7 @@ async def update_key(
         )
         return LeadCaptureKey.model_validate(existing.one("Capture key"))
 
+    await _require_own_agent(db, changes.get("call_back_agent_id"))
     result = await db.update(
         "lead_capture_keys", {"id": f"eq.{key_id}", "select": _KEY_SELECT}, changes
     )

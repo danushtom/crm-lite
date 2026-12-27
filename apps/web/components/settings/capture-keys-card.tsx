@@ -23,6 +23,8 @@ import { apiFetch } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { ErrorState } from "@/components/shared/states";
 import { useApiMutation } from "@/lib/use-api-mutation";
+import { selectClass } from "@/components/shared/entity-drawer";
+import type { VoiceAgent } from "@dracara/types";
 
 type CaptureKey = {
   id: string;
@@ -30,6 +32,7 @@ type CaptureKey = {
   key: string;
   is_active: boolean;
   owner_id: string | null;
+  call_back_agent_id: string | null;
   created_at: string | null;
   last_used_at: string | null;
 };
@@ -70,6 +73,26 @@ export function CaptureKeysCard() {
       setRevealed((prev) => ({ ...prev, [created.id]: true }));
       toast.success("Capture key created", { description: created.name });
     },
+  });
+
+  const { data: agents = [] } = useQuery({
+    queryKey: ["voice-agents"],
+    queryFn: () => apiFetch<VoiceAgent[]>("/voice-agents"),
+  });
+  const callers = agents.filter((a) => a.direction !== "inbound");
+
+  const setCaller = useApiMutation({
+    errorTitle: "Could not change who calls back",
+    mutationFn: ({ id, agent }: { id: string; agent: string | null }) =>
+      apiFetch(`/lead-capture/keys/${id}`, { method: "PATCH", body: JSON.stringify({ call_back_agent_id: agent }) }),
+    onMutate: ({ id, agent }: { id: string; agent: string | null }) => {
+      const before = qc.getQueryData<CaptureKey[]>(["lead-capture-keys"]);
+      qc.setQueryData<CaptureKey[]>(["lead-capture-keys"], (rows) =>
+        rows?.map((k) => (k.id === id ? { ...k, call_back_agent_id: agent } : k))
+      );
+      return () => qc.setQueryData(["lead-capture-keys"], before);
+    },
+    onSettled: invalidate,
   });
 
   const setActive = useApiMutation({
@@ -208,6 +231,22 @@ export function CaptureKeysCard() {
                   </Button>
                 </div>
 
+                {callers.length > 0 ? (
+                  <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    Whoever asks for a call is rung by
+                    <select
+                      className={cn(selectClass, "h-7 w-auto min-w-40 py-0 text-xs")}
+                      value={key.call_back_agent_id ?? ""}
+                      onChange={(e) => setCaller.mutate({ id: key.id, agent: e.target.value || null })}
+                    >
+                      <option value="">Nobody</option>
+                      {callers.map((a) => (
+                        <option key={a.id} value={a.id}>{a.persona_name || a.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -265,6 +304,9 @@ Content-Type: application/json
   "full_name": "Priya Raman",
   "email": "priya@example.com",
   "company_name": "Northwind Labs",
+  "phone": "+14155550123",
+  "call_me": true,
+  "call_me_text": "Yes, an AI assistant of Example may call me about this.",
   "utm_source": "facebook",
   "utm_medium": "cpc",
   "utm_campaign": "q3-mvp-sprint",
@@ -272,6 +314,12 @@ Content-Type: application/json
   "landing_page_url": "https://your-site.com/mvp"
 }`}
           </pre>
+          <p className="text-xs text-muted-foreground">
+            For a call back within minutes, add a box that people tick themselves. Send{" "}
+            <code className="rounded bg-muted px-1">call_me</code> only when it is ticked, with the words next to it in{" "}
+            <code className="rounded bg-muted px-1">call_me_text</code>: they are kept as the proof that this person agreed to
+            a call by an AI agent.
+          </p>
           <p className="text-xs text-muted-foreground">
             It always answers <code className="rounded bg-muted px-1">202 received</code>, even
             for a bad key — so nobody can use it to work out which organizations exist.

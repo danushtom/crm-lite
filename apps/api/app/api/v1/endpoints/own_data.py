@@ -30,7 +30,9 @@ from app.services import accounts, exports
 router = APIRouter(tags=["Your data"])
 
 _ZIP = {200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}}
-_RULES = "ai_call_hours_start,ai_call_hours_end,call_retention_days"
+_RULES = (
+    "ai_call_hours_start,ai_call_hours_end,call_retention_days,ai_calls_in_limit,ai_calls_out_limit"
+)
 
 
 def _zip(parts, name: str) -> StreamingResponse:
@@ -169,7 +171,7 @@ async def delete_workspace(
 @router.get(
     "/organizations/me/call-rules",
     response_model=CallRules,
-    summary="When AI agents may call, and how long recordings are kept",
+    summary="When and how much AI agents may call, and how long recordings are kept",
     responses=ERROR_RESPONSES,
 )
 async def read_call_rules(profile: ProfileDep, db: DbDep) -> CallRules:
@@ -182,10 +184,11 @@ async def read_call_rules(profile: ProfileDep, db: DbDep) -> CallRules:
 @router.patch(
     "/organizations/me/call-rules",
     response_model=CallRules,
-    summary="Change the calling hours or how long recordings are kept",
+    summary="Change the calling hours, the monthly limits or how long recordings are kept",
     description=(
         "Requires full access. Hours are in the time zone of the person called and cannot go "
-        "beyond 8:00 to 21:00. Recordings that are already older than a new limit are deleted "
+        "beyond 8:00 to 21:00. At a limit, agents stop calling, and incoming calls go to the "
+        "agent's handoff number or are turned away. Recordings that are already older than a new limit are deleted "
         "the following night."
     ),
     responses=ERROR_RESPONSES,
@@ -198,10 +201,12 @@ async def update_call_rules(
         "hours_start": "ai_call_hours_start",
         "hours_end": "ai_call_hours_end",
         "retention_days": "call_retention_days",
+        "calls_in_limit": "ai_calls_in_limit",
+        "calls_out_limit": "ai_calls_out_limit",
     }
-    # Null means "keep them" for the retention, and nothing at all for the hours.
+    # Null means "no limit", and nothing at all for the hours.
     changes = {
-        names[k]: v for k, v in sent.items() if v is not None or k == "retention_days"
+        names[k]: v for k, v in sent.items() if v is not None or not k.startswith("hours_")
     }
     where = {"id": f"eq.{admin['organization_id']}"}
     if not changes:
@@ -217,4 +222,6 @@ def _rules(row: dict) -> CallRules:
         hours_start=row["ai_call_hours_start"],
         hours_end=row["ai_call_hours_end"],
         retention_days=row.get("call_retention_days"),
+        calls_in_limit=row.get("ai_calls_in_limit"),
+        calls_out_limit=row.get("ai_calls_out_limit"),
     )

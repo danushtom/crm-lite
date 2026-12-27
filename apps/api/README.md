@@ -1,4 +1,4 @@
-# Dracara Growth OS — API
+# CRM Lite — API
 
 FastAPI service fronting Supabase (PostgREST, Auth, Storage). It authenticates the caller,
 validates and shapes requests, applies business rules, and forwards queries **as that user** so

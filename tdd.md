@@ -1858,6 +1858,18 @@ The worker's scheduled AI jobs were not yet plan-gated when this shipped; see §
 23.8 Release hardening
 Deployment: one Dockerfile per app, built from the repo root (apps/api, apps/worker — which also runs beat — and apps/web as a Next.js standalone server), plus docker-compose.prod.yml for a single host. Error monitoring: Sentry in all three, inert without a DSN, with request bodies and PII never attached. Rate-limit counters can live in Redis (RATE_LIMIT_STORAGE_URI) with an in-memory fallback, and uvicorn runs with --proxy-headers so limits key on the real client. The API logs a production-config error at startup for each development-only setting still in place.
 Plan catalog and entitlements() moved into packages/billing, shared by the API and the worker (the packages/scoring pattern). The worker's AI jobs now scan only organizations whose plan includes the feature, filtering inside the query so lapsed trials cannot starve paying customers' batches. This closes the gap §23.7 recorded.
+
+23.9 AI seats, shared agents, billed calls and negotiation
+
+AI is paid for by person. users.has_ai_seat marks who has it, a trigger (guard_ai_seat) never lets more people have it than organization_subscriptions.ai_seats says, and during the trial everyone counts as having it. plan_gate(feature, ai_seat=True) refuses AI writes without one.
+
+Voice agents are shared: voice_agent_controllers names who controls an agent, and row-level security shows it to those people and to admins only. Prices, limits, phone number and handoff number stay with admins (guard_agent_settings). The permission voice_agents.manage is gone; voice_agents.write now means "controls every agent".
+
+Calls are opened and closed by two database functions. open_call checks the limits of workspace, direction and agent and inserts the row in one step; close_call ends a call once and writes its minutes to call_usage, which the worker reports to a Dodo meter. Incoming calls work for the first time: a number is connected without an assistant, and the API answers the platform's assistant-request (services/phone.py). Whoever rings is matched by phone number, and becomes a lead if nobody knows them.
+
+call_queue holds people who asked for a call on a form, and those on an agent's call list. The worker wakes it every minute.
+
+Negotiation is decided by services/negotiation.py, not by the model. The agent knows list prices and asks check_offer for every other figure. The lowest price is in no prompt. Offers are kept in call_offers; one below the limit, or an agreed one, becomes a task for the deal's owner.
 The daily brief, previously one global email to ADMIN_EMAIL counting tasks across every organization, is now sent to each organization's full-access users about their own organization only, skipping lapsed ones, with an idempotency key per recipient per day.
 Two latent schema-drift bugs fixed: overdue_escalation filtered users on the role column the dynamic-roles migration dropped, so it failed on every run and no overdue notifications were sent; agent performance counted wins on leads.stage, which moved to opportunities. The unit-test fakes ignore query parameters, which is how both passed; tests/test_schema_drift.py now checks every literal PostgREST filter in the API and worker against the columns the migrations define.
 New users get their browser's timezone at signup (validated in handle_new_user) or on accepting an invite, instead of Asia/Kolkata, and the timezone pickers offer the full IANA list.

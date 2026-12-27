@@ -23,6 +23,23 @@ jobs:
       - run: pnpm --filter web run lint
       - run: pnpm --filter web run test
 
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile --filter site...
+      - run: pnpm --filter site run lint
+      - run: pnpm --filter site run build
+      - run: pnpm --filter site run check
+
   api:
     runs-on: ubuntu-latest
     steps:

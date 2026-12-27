@@ -8,6 +8,8 @@ import Link from "next/link";
 import { ErrorState } from "@/components/shared/states";
 import { apiFetch, apiPage } from "@/lib/api";
 import { AgentAvatar } from "@/components/voice-agents/agent-avatar";
+import { useBilling } from "@/lib/billing";
+import { ControllerFaces } from "@/components/voice-agents/agent-people";
 import { HireAgentDrawer } from "@/components/voice-agents/hire-agent-drawer";
 import { PlaceCallDrawer } from "@/components/voice-agents/place-call-drawer";
 import { agentStatus, goalLabel, scriptCompleteness } from "@/lib/voice-agents";
@@ -81,6 +83,10 @@ function AgentCard({
               {agent.direction === "both" ? "Inbound and outbound" : `${agent.direction} only`}
             </dd>
           </div>
+          <div className="flex items-center gap-2">
+            <dt className="w-16 shrink-0 text-muted-foreground">Shared</dt>
+            <dd className="min-w-0 flex-1 py-0.5"><ControllerFaces people={agent.controllers} /></dd>
+          </div>
         </dl>
 
         {thin ? (
@@ -103,9 +109,9 @@ function AgentCard({
 
         <div className="flex gap-2 pt-1">
           <Button asChild variant="outline" size="sm" className="flex-1">
-            <Link href={`/voice-agents/${agent.id}`}>Edit script</Link>
+            <Link href={`/voice-agents/${agent.id}`}>{agent.can_control ? "Edit script" : "Open"}</Link>
           </Button>
-          {agent.phone_number_id && agent.is_active ? (
+          {agent.phone_number_id && agent.is_active && agent.can_control ? (
             <PlaceCallDrawer
               agent={agent}
               trigger={
@@ -122,6 +128,8 @@ function AgentCard({
 }
 
 export function AgentRoster() {
+  const { data: billing } = useBilling();
+  const admin = Boolean(billing?.can_manage);
   const { data: agents, isLoading, error, refetch } = useQuery({
     queryKey: ["voice-agents"],
     queryFn: () => apiFetch<VoiceAgent[]>("/voice-agents"),
@@ -172,20 +180,21 @@ export function AgentRoster() {
             <Sparkles className="h-6 w-6 text-[hsl(var(--primary))]" aria-hidden />
           </span>
           <div className="space-y-1">
-            <p className="font-semibold">Your AI team is empty</p>
+            <p className="font-semibold">{admin ? "Your AI team is empty" : "No agent is shared with you yet"}</p>
             <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-              Hire an agent to qualify new leads, chase proposals or answer your main line. Each one
-              starts with a written script you can edit.
+              {admin
+                ? "Hire an agent to qualify new leads, chase proposals or answer your main line. Each one starts with a written script you can edit."
+                : "An admin chooses who controls which agent. Ask them to share one with you."}
             </p>
           </div>
-          <HireAgentDrawer
+          {admin ? <HireAgentDrawer
             trigger={
               <Button variant="navy" size="sm">
                 <UserPlus className="h-4 w-4" />
                 Hire your first agent
               </Button>
             }
-          />
+          /> : null}
         </CardContent>
       </Card>
     );
@@ -215,14 +224,14 @@ export function AgentRoster() {
             </>
           ) : null}
         </div>
-        <HireAgentDrawer
+        {admin ? <HireAgentDrawer
           trigger={
             <Button variant="navy" size="sm">
               <UserPlus className="h-4 w-4" />
               Hire an agent
             </Button>
           }
-        />
+        /> : null}
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">

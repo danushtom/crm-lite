@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
 import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from app.core.config import API_V1_PREFIX as V1
+from app.api.deps import plan_gate
 from app.core.config import settings
+from app.core.errors import PaymentRequiredError
 from app.core.webhook_security import verify_standard_webhook
 from app.services import billing
 from tests.conftest import FakeResult
@@ -82,6 +86,9 @@ def configured(monkeypatch):
     monkeypatch.setattr(settings, "dodo_product_starter", "prod_starter")
     monkeypatch.setattr(settings, "dodo_product_growth", "prod_growth")
     monkeypatch.setattr(settings, "dodo_product_scale", "prod_scale")
+    monkeypatch.setattr(settings, "dodo_addon_person", "adn_person")
+    monkeypatch.setattr(settings, "dodo_addon_ai_growth", "adn_ai_growth")
+    monkeypatch.setattr(settings, "dodo_addon_ai_scale", "adn_ai_scale")
 
 
 class FakeResponse:
@@ -267,7 +274,7 @@ def test_checkout_creates_a_customer_and_carries_the_remaining_trial(
     )
     monkeypatch.setattr(billing, "get_http_client", lambda: http)
 
-    response = authed_client.post(f"{V1}/billing/checkout", json={"plan": "growth", "seats": 4})
+    response = authed_client.post(f"{V1}/billing/checkout", json={"plan": "growth", "seats": 4, "ai_seats": 2})
 
     assert response.status_code == 200, response.text
     assert response.json() == {"checkout_url": "https://checkout.dodo/cks_1"}
@@ -275,7 +282,17 @@ def test_checkout_creates_a_customer_and_carries_the_remaining_trial(
     assert stored[0][2]["payload"] == {"dodo_customer_id": "cus_new"}
     assert stored[0][2]["params"] == {"organization_id": "eq.org-1"}
     checkout = http.calls[1][2]["json"]
-    assert checkout["product_cart"] == [{"product_id": "prod_growth", "quantity": 4}]
+    # Four people, of whom two get AI. The product itself stands for the first person.
+    assert checkout["product_cart"] == [
+        {
+            "product_id": "prod_growth",
+            "quantity": 1,
+            "addons": [
+                {"addon_id": "adn_person", "quantity": 3},
+                {"addon_id": "adn_ai_growth", "quantity": 2},
+            ],
+        }
+    ]
     assert checkout["customer"] == {"customer_id": "cus_new"}
     assert checkout["subscription_data"] == {"trial_period_days": 7}
 
@@ -296,7 +313,7 @@ def test_checkout_is_refused_while_already_subscribed(authed_client, fake_db, te
     as_role(fake_db, test_user, ADMIN_ROLE)
     fake_db.responses["GET organization_subscriptions"] = paid_row("starter")
 
-    response = authed_client.post(f"{V1}/billing/checkout", json={"plan": "growth", "seats": 5})
+    response = authed_client.post(f"{V1}/billing/checkout", json={"plan": "growth", "seats": 5, "ai_seats": 1})
 
     assert response.status_code == 409
 
@@ -305,7 +322,7 @@ def test_only_a_full_access_role_can_start_a_checkout(authed_client, fake_db, te
     as_role(fake_db, test_user, AGENT_ROLE)
     fake_db.responses["GET organization_subscriptions"] = trial_row()
 
-    response = authed_client.post(f"{V1}/billing/checkout", json={"plan": "growth", "seats": 5})
+    response = authed_client.post(f"{V1}/billing/checkout", json={"plan": "growth", "seats": 5, "ai_seats": 1})
 
     assert response.status_code == 403
 
@@ -314,12 +331,98 @@ def test_checkout_reports_unconfigured_billing(authed_client, fake_db, test_user
     as_role(fake_db, test_user, ADMIN_ROLE)
     fake_db.responses["GET organization_subscriptions"] = trial_row()
 
-    response = authed_client.post(f"{V1}/billing/checkout", json={"plan": "growth", "seats": 5})
+    response = authed_client.post(f"{V1}/billing/checkout", json={"plan": "growth", "seats": 5, "ai_seats": 1})
 
     assert response.status_code == 501
 
 
-def test_change_plan_sends_the_new_product_and_quantity(
+@pytest.mark.parametrize("plan,ai_seats", [("growth", 0), ("scale", 6)])
+def test_ai_seats_have_to_fit_the_plan_and_the_people(
+    authed_client, fake_db, test_user, configured, plan, ai_seats
+):
+    as_role(fake_db, test_user, ADMIN_ROLE)
+    fake_db.responses["GET organization_subscriptions"] = trial_row()
+
+    response = authed_client.post(
+        f"{V1}/billing/checkout", json={"plan": plan, "seats": 5, "ai_seats": ai_seats}
+    )
+
+    assert response.status_code == 422
+
+
+def test_ai_seats_cannot_drop_below_the_people_who_have_one(
+    authed_client, fake_db, test_user, configured, monkeypatch
+):
+    as_role(fake_db, test_user, ADMIN_ROLE, active_users=3)
+    fake_db.responses["GET organization_subscriptions"] = paid_row("scale", seats=5, ai_seats=3)
+    monkeypatch.setattr(billing, "get_http_client", lambda: SequenceHttpClient())
+
+    response = authed_client.post(
+        f"{V1}/billing/change-plan", json={"plan": "scale", "seats": 5, "ai_seats": 2}
+    )
+
+    assert response.status_code == 422
+    assert "3 people have an AI seat" in response.json()["detail"]
+
+
+def test_a_plan_without_its_addons_is_not_offered(authed_client, fake_db, test_user, configured, monkeypatch):
+    as_role(fake_db, test_user, ADMIN_ROLE)
+    fake_db.responses["GET organization_subscriptions"] = trial_row()
+    monkeypatch.setattr(settings, "dodo_addon_ai_scale", "")
+
+    plans = {p["id"]: p for p in authed_client.get(f"{V1}/billing").json()["plans"]}
+
+    assert [plans[k]["available"] for k in ("starter", "growth", "scale")] == [True, True, False]
+    assert (plans["scale"]["price_per_seat_usd"], plans["scale"]["ai_seat_usd"]) == (9, 60)
+
+
+# --- AI seats and the price of calls -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("has_seat,status", [(False, 402), (True, 200)])
+def test_ai_is_only_for_the_people_it_is_paid_for(
+    authed_client, fake_db, test_user, monkeypatch, has_seat, status
+):
+    as_role(fake_db, test_user, ADMIN_ROLE)
+    fake_db.responses["GET users"].data[0]["has_ai_seat"] = has_seat
+    fake_db.responses["GET organization_subscriptions"] = paid_row("scale", ai_seats=1)
+    gate = plan_gate(billing.FEATURE_AI, ai_seat=True)
+    request = SimpleNamespace(method="POST")
+
+    async def ask():
+        await gate(request, fake_db, test_user)
+
+    if status == 200:
+        asyncio.run(ask())
+    else:
+        with pytest.raises(PaymentRequiredError) as refused:
+            asyncio.run(ask())
+        assert refused.value.code == "ai_seat_required"
+
+
+def test_an_admin_sees_what_the_calls_of_this_month_cost(authed_client, fake_db, test_user, configured):
+    as_role(fake_db, test_user, ADMIN_ROLE)
+    fake_db.responses["GET organization_subscriptions"] = paid_row("scale", ai_seats=2)
+    fake_db.responses["RPC call_usage_this_month"] = [
+        {"direction": "inbound", "calls": 3, "minutes": 10, "cents": 150, "trial_minutes": 0}
+    ]
+
+    body = authed_client.get(f"{V1}/billing").json()
+
+    assert body["calls"]["incoming"] == {"calls": 3, "minutes": 10, "cents": 150, "trial_minutes": 0}
+    assert body["calls"]["outgoing"]["minutes"] == 0
+    assert body["calls"]["cents_per_minute"] == billing.CALL_CENTS_PER_MINUTE
+    assert (body["ai_seats"], body["ai_seat_limit"]) == (2, 2)
+
+
+def test_others_do_not_see_what_calls_cost(authed_client, fake_db, test_user, configured):
+    as_role(fake_db, test_user, AGENT_ROLE)
+    fake_db.responses["GET organization_subscriptions"] = paid_row("scale", ai_seats=2)
+
+    assert authed_client.get(f"{V1}/billing").json()["calls"] is None
+
+
+def test_change_plan_sends_the_new_product_with_all_of_its_addons(
     authed_client, fake_db, test_user, configured, monkeypatch
 ):
     as_role(fake_db, test_user, ADMIN_ROLE, active_users=3)
@@ -327,13 +430,17 @@ def test_change_plan_sends_the_new_product_and_quantity(
     http = SequenceHttpClient(FakeResponse(body={}))
     monkeypatch.setattr(billing, "get_http_client", lambda: http)
 
-    response = authed_client.post(f"{V1}/billing/change-plan", json={"plan": "scale", "seats": 6})
+    response = authed_client.post(f"{V1}/billing/change-plan", json={"plan": "scale", "seats": 6, "ai_seats": 3})
 
     assert response.status_code == 202
     method, url, kwargs = http.calls[0]
     assert url.endswith("/subscriptions/sub_1/change-plan")
     assert kwargs["json"]["product_id"] == "prod_scale"
-    assert kwargs["json"]["quantity"] == 6
+    assert kwargs["json"]["quantity"] == 1
+    assert kwargs["json"]["addons"] == [
+        {"addon_id": "adn_person", "quantity": 5},
+        {"addon_id": "adn_ai_scale", "quantity": 3},
+    ]
 
 
 # --- seat cap on invites ------------------------------------------------------------------------
@@ -384,7 +491,11 @@ def _event(**data):
             "subscription_id": "sub_1",
             "status": "active",
             "product_id": "prod_growth",
-            "quantity": 3,
+            "quantity": 1,
+            "addons": [
+                {"addon_id": "adn_person", "quantity": 2},
+                {"addon_id": "adn_ai_growth", "quantity": 1},
+            ],
             "next_billing_date": "2026-10-19T12:00:00Z",
             "cancel_at_next_billing_date": False,
             "customer": {"customer_id": "cus_1", "email": "founder@acme.test"},
@@ -393,6 +504,22 @@ def _event(**data):
             **data,
         },
     }
+
+
+def test_seats_missing_from_an_event_are_looked_up(authed_client, fake_db, configured, monkeypatch):
+    fake_db.responses["GET organization_subscriptions"] = trial_row(dodo_customer_id="cus_1")
+    event = _event()
+    del event["data"]["addons"]
+    http = SequenceHttpClient(
+        FakeResponse(body={"quantity": 1, "addons": [{"addon_id": "adn_person", "quantity": 9}]})
+    )
+    monkeypatch.setattr(billing, "get_http_client", lambda: http)
+
+    assert _post_webhook(authed_client, event).status_code == 200
+
+    assert http.calls[0][1].endswith("/subscriptions/sub_1")
+    patch = next(c for c in fake_db.calls if c[0] == "PATCH" and c[1] == "organization_subscriptions")
+    assert patch[2]["payload"]["seats"] == 10
 
 
 def _post_webhook(client, event, **sign_kwargs):
@@ -417,7 +544,10 @@ def test_an_activated_subscription_updates_the_resolved_organization(authed_clie
     payload = patch[2]["payload"]
     assert payload["plan"] == "growth"
     assert payload["status"] == "active"
-    assert payload["seats"] == 3
+    assert (payload["seats"], payload["ai_seats"]) == (3, 1)
+    # And somebody is given the seat that was just paid for.
+    seats = next(c for c in fake_db.calls if c[1] == "rpc/fit_ai_seats")
+    assert seats[2]["payload"] == {"p_org": "org-1"}
     assert payload["dodo_subscription_id"] == "sub_1"
     recorded = next(c for c in fake_db.calls if c[0] == "POST" and c[1] == "billing_events")
     assert recorded[2]["payload"]["organization_id"] == "org-1"

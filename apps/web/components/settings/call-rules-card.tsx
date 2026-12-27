@@ -1,6 +1,6 @@
 "use client";
 
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Skeleton } from "@dracara/ui";
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Skeleton } from "@dracara/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -10,7 +10,13 @@ import { apiFetch } from "@/lib/api";
 import { hourLabel } from "@/lib/consent";
 import { useApiMutation } from "@/lib/use-api-mutation";
 
-type CallRules = { hours_start: number; hours_end: number; retention_days: number | null };
+type CallRules = {
+  hours_start: number;
+  hours_end: number;
+  retention_days: number | null;
+  calls_in_limit: number | null;
+  calls_out_limit: number | null;
+};
 
 const KEEP = "keep";
 const RETENTION = [30, 90, 180, 365, 730];
@@ -45,7 +51,7 @@ export function CallRulesCard() {
           AI calls {rules && rules.retention_days === null ? <Badge variant="outline">Recordings never deleted</Badge> : null}
         </CardTitle>
         <CardDescription>
-          Hours count where the phone rings, not where you are. Laws on recordings ask you to delete them when you no longer need them.
+          Hours count where the phone rings, not where you are. Calls are billed by the minute, so a limit also caps what they cost. Laws on recordings ask you to delete them when you no longer need them.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -75,6 +81,31 @@ export function CallRulesCard() {
                   <option value={KEEP}>Without a limit</option>
                 </select>
               </Field>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {(
+                [
+                  ["calls_in_limit", "Incoming calls a month", "Above it, calls go to the agent's handoff number, or are turned away."],
+                  ["calls_out_limit", "Outgoing calls a month", "Above it, agents stop calling until next month."],
+                ] as const
+              ).map(([key, label, hint]) => (
+                <Field key={key} label={label} htmlFor={key} hint={hint}>
+                  <Input
+                    id={key}
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={1000000}
+                    placeholder="No limit"
+                    disabled={!admin}
+                    value={draft[key] ?? ""}
+                    onChange={(e) => {
+                      const n = Number.parseInt(e.target.value, 10);
+                      setDraft({ ...draft, [key]: Number.isFinite(n) ? Math.min(1000000, Math.max(0, n)) : null });
+                    }}
+                  />
+                </Field>
+              ))}
             </div>
             {dirty && shorter ? (
               <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 animate-in fade-in slide-in-from-top-1 duration-200 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">

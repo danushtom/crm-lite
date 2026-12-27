@@ -1,0 +1,65 @@
+---
+import Closing from "../components/Closing.astro";
+import Faq from "../components/Faq.astro";
+import Page from "../layouts/Page.astro";
+import { basePrice, callMinute, plans, signUp, trialDays, trialMinutes, trialSeats } from "../settings";
+const minute = `$${callMinute.toFixed(2)}`;
+const faq = [
+  { q: "Do we pay for AI for everyone?", a: `No. You choose who gets it. Those people use the AI features and control your AI agents, and everyone else costs $${basePrice}. You can hand a seat to somebody else at any time.` },
+  { q: "What do calls cost?", a: `${minute} for every started minute, whether your agent is called or calls somebody. A call that nobody answers is free. Twilio bills you for the phone line itself.` },
+  { q: "Can the bill for calls get out of hand?", a: "Not if you set a limit. You choose how many calls your agents take and make in a month, for all of them or for each one, and you see the minutes at any time." },
+  { q: "Who counts as a person?", a: "Everyone with an active account in your workspace. Clients and contacts don't count, and neither do AI agents." },
+  { q: "Is it really month by month?", a: "Yes. You can change the plan or the number of people, and cancel at any time. What you paid for runs until the end of its month." },
+  { q: "What happens after the trial?", a: "Nothing is charged. You can read everything, but not change it, until you choose a plan." },
+  { q: "Do prices include tax?", a: "No. The payment provider, Dodo Payments, adds the tax of your country and sends the invoice." },
+];
+---
+<Page>
+  <header class="wrap page-head"><h1>${basePrice} for each person. AI for those who use it</h1><p class="lead-text">Per month, without a contract or a set-up fee. Everything is open for {trialDays} days with up to {trialSeats} people, and we don't ask for a card.</p></header>
+  <section class="wrap">
+    <div class="plans">
+      {plans.map((p) => (
+        <div class:list={["plan", p.popular && "popular"]}>
+          <h2>{p.name}</h2><p>{p.about}</p>
+          <p class="price">${p.price}<small>{p.price > basePrice ? `a month for each person with AI, $${basePrice} for everyone else` : "a month for each person"}</small></p>
+          <ul>{p.extras.map((x) => <li>{x}</li>)}</ul>
+          {p.id === "scale" && <p class="note" style="color: inherit">Calls are {minute} a minute. {trialMinutes} minutes are free in the trial.</p>}
+          <a class:list={["button", p.popular ? "light" : "quiet"]} href={signUp} data-event="Start" data-where={`pricing-${p.id}`}>Start the trial</a>
+        </div>
+      ))}
+    </div>
+  </section>
+  <section class="band wrap pair">
+    <div class="text"><h2>What it comes to</h2><p class="lead-text">Ten people, and five of them work with AI? Then you pay for five. Move the sliders to your own team.</p></div>
+    <div class="sum" data-sum={JSON.stringify({ prices: plans.map((p) => p.price), basePrice, callMinute })}>
+      <label for="people">People: <output for="people">10</output></label>
+      <input id="people" type="range" min="1" max="40" value="10" />
+      <label for="with-ai">With AI: <output for="with-ai">5</output></label>
+      <input id="with-ai" type="range" min="1" max="10" value="5" />
+      <label for="minutes">Minutes on the phone, for Scale: <output for="minutes">200</output></label>
+      <input id="minutes" type="range" min="0" max="3000" step="50" value="200" />
+      <dl aria-live="polite">{plans.map((p, i) => <div><dt>{p.name}</dt><dd>${basePrice * 10 + (p.price - basePrice) * 5 + (i === 2 ? callMinute * 200 : 0)}</dd></div>)}</dl>
+      <p class="note">A month, in US dollars, without tax.</p>
+    </div>
+  </section>
+  <Faq items={faq} title="About paying" />
+  <Closing />
+</Page>
+<script>
+  const sum = document.querySelector<HTMLElement>("[data-sum]")!;
+  const { prices, basePrice, callMinute }: { prices: number[]; basePrice: number; callMinute: number } = JSON.parse(sum.dataset.sum!);
+  const at = (id: string) => sum.querySelector<HTMLInputElement>(`#${id}`)!;
+  const [people, withAi, minutes] = [at("people"), at("with-ai"), at("minutes")];
+  const show = () => {
+    // Nobody has AI who isn't there.
+    withAi.max = people.value;
+    for (const input of [people, withAi, minutes]) sum.querySelector(`output[for="${input.id}"]`)!.textContent = Number(input.value).toLocaleString("en-US");
+    sum.querySelectorAll("dd").forEach((cell, i) => {
+      const extra = prices[i]! - basePrice;
+      const total = basePrice * Number(people.value) + extra * Number(withAi.value) + (i === prices.length - 1 ? callMinute * Number(minutes.value) : 0);
+      cell.textContent = `$${total.toLocaleString("en-US")}`;
+    });
+  };
+  for (const input of [people, withAi, minutes]) input.addEventListener("input", show);
+  show();
+</script>

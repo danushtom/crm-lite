@@ -1,0 +1,70 @@
+---
+// Has to run before the first picture of a page is drawn, so it is part of the page. What moves,
+// and how, is in styles/motion.css. The same file is in the websites of all Dracara apps.
+---
+<script is:inline>
+  (() => {
+    const clean = (url) => new URL(url, location.href).pathname.replace(/(\/index)?\.html$|\/$/, "");
+    const links = () => [...document.querySelectorAll(".top nav a:not(.only-small)")];
+    const inside = (path, place) => path === place || path.startsWith(`${place}/`);
+
+    // The highlight lies behind the entry of the open page and follows the pointer.
+    const lay = (link, still) => {
+      const glow = document.querySelector(".glow");
+      if (!glow) return;
+      if (link) {
+        // Coming from nowhere, it appears in place instead of sliding in from the left.
+        const jump = still || !glow.style.width || glow.style.opacity === "0";
+        if (jump) glow.style.transition = "opacity 0.2s";
+        glow.style.width = `${link.offsetWidth}px`;
+        glow.style.translate = `${link.offsetLeft}px 0`;
+        if (jump) { glow.offsetWidth; glow.style.transition = ""; }
+      }
+      glow.style.opacity = link ? "1" : "0";
+    };
+    const open = () => links().find((link) => link.hasAttribute("aria-current"));
+
+    // Which picture or title this page shares with the other one, if any.
+    let named;
+    const twin = (other) => {
+      if (named) named.style.viewTransitionName = "";
+      const link = [...document.querySelectorAll(".pair a, .posts a")].find((a) => a.origin === location.origin && clean(a.href) === other);
+      named = link ? (link.closest(".pair")?.querySelector(".shot") ?? link.querySelector("h2"))
+        : other && inside(clean(location.href), other) ? document.querySelector(".open .shot, .page-head h1") : null;
+      if (named) named.style.viewTransitionName = "twin";
+    };
+
+    addEventListener("pageswap", (event) => {
+      if (event.viewTransition && event.activation?.entry?.url) twin(clean(event.activation.entry.url));
+    });
+    addEventListener("pagereveal", (event) => {
+      lay(open(), true);
+      const before = window.navigation?.activation?.from?.url;
+      if (!event.viewTransition) return;
+      if (before) {
+        const from = clean(before), to = clean(location.href);
+        const at = (path) => links().findIndex((link) => inside(path, clean(link.href)));
+        const [a, b] = [at(from), at(to)];
+        // Deeper into the website or further right in the menu glides one way, back the other way.
+        const way = from === to ? "" : inside(to, from) ? "on" : inside(from, to) ? "back" : a < 0 || b < 0 || a === b ? "" : a < b ? "on" : "back";
+        if (way) event.viewTransition.types?.add(way);
+        twin(from);
+      }
+      event.viewTransition.finished.finally(() => { if (named) named.style.viewTransitionName = ""; });
+    });
+
+    addEventListener("DOMContentLoaded", () => {
+      const nav = document.querySelector(".top nav");
+      if (!nav) return;
+      nav.classList.add("has-glow");
+      lay(open(), true);
+      const entry = (event) => event.target.closest?.("a:not(.only-small)");
+      nav.addEventListener("pointerover", (event) => { if (entry(event)) lay(entry(event)); });
+      nav.addEventListener("focusin", (event) => { if (entry(event)?.matches(":focus-visible")) lay(entry(event)); });
+      nav.addEventListener("pointerleave", () => lay(open()));
+      nav.addEventListener("focusout", () => lay(open()));
+      addEventListener("resize", () => lay(open(), true));
+      document.fonts?.ready.then(() => lay(open(), true));
+    });
+  })();
+</script>

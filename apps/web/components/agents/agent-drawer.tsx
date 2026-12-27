@@ -19,6 +19,8 @@ export type AgentSummary = {
   role_id: string;
   role_name: string;
   is_active: boolean;
+  has_ai_seat?: boolean;
+  avatar_url?: string | null;
   timezone?: string;
 };
 

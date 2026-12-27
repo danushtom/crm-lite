@@ -1,6 +1,6 @@
 # Setup Guide
 
-Complete instructions for running Dracara Growth OS locally: prerequisites, environment variables, database setup, seeding demo data, and running the full stack. For an architectural overview, see [`README.md`](README.md); for the full design record, see [`tdd.md`](tdd.md).
+Complete instructions for running CRM Lite locally: prerequisites, environment variables, database setup, seeding demo data, and running the full stack. For an architectural overview, see [`README.md`](README.md); for the full design record, see [`tdd.md`](tdd.md).
 
 ## 1. Prerequisites
 
@@ -153,6 +153,8 @@ The worker reads its own `.env` in `apps/worker/` (see `apps/worker/env.py`):
 | `REDIS_URL` | Yes | Celery broker and result backend, e.g. `redis://localhost:6379/0` |
 | `RESEND_API_KEY`, `EMAIL_FROM`, `WEB_APP_URL` | Only for the daily brief job | Each organization's admins get a morning summary of their own organization; lapsed organizations are skipped. Without a key the job does nothing. `EMAIL_FROM` must be on a domain verified in Resend |
 | `VOICE_PLATFORM_API_KEY`, `PROPOSALS_BUCKET`, `VOICE_KB_BUCKET` | With AI calls or other bucket names | For deleting recordings, agents and files. Same values as the backend's |
+| `API_INTERNAL_URL` | With AI calls | Where the worker reaches the API, default `http://localhost:8000`. It wakes the call queue every minute with a token derived from the service role key |
+| `DODO_PAYMENTS_API_KEY`, `DODO_PAYMENTS_ENVIRONMENT` | With paid AI calls | For reporting call minutes to Dodo. Same values as the backend's. Without them minutes are counted but not charged |
 | `SENTRY_DSN`, `ENVIRONMENT`, `RELEASE` | No | Error monitoring for scheduled jobs; blank disables it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Only for calendar sync | Duplicated from the backend's `.env` deliberately — the worker is a separate process with its own settings module |
 
@@ -217,7 +219,8 @@ The AI voice-calling feature needs its own accounts. The corresponding settings 
 | `VOICE_PLATFORM_API_BASE` | Default `https://api.vapi.ai` |
 | `VOICE_PLATFORM_WEBHOOK_SECRET` | A secret you choose. The API sets it on each assistant's `server.headers` as `x-vapi-secret` and requires it back on every callback, so there is nothing to configure in the Vapi dashboard — but a change here only reaches existing agents when they are next saved |
 | `VOICE_KB_BUCKET` | Supabase Storage bucket for uploaded knowledge-base documents; default `voice-agent-docs` |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | From your Twilio console |
+| `VOICE_MODEL` | The model that talks, by its name at Vapi. Default `gpt-4o`; look at their list before going live |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_SHARED` | Only if every workspace on this server is yours. With `TWILIO_SHARED=true`, numbers of that account can be connected without entering it each time. Leave it off for paying customers: they connect numbers of their own Twilio account under **AI Agents → Connect a number**, and its token goes to Vapi without being stored here |
 | `API_PUBLIC_BASE_URL` | A publicly reachable HTTPS URL for this API, so the voice platform's webhooks can reach it |
 
 Because a webhook needs a public URL, local development requires a tunnel, for example [ngrok](https://ngrok.com):
@@ -227,6 +230,10 @@ ngrok http 8000
 ```
 
 Set `API_PUBLIC_BASE_URL` to the tunnel's HTTPS URL. Without these variables, the rest of the application works normally; creating a voice agent still succeeds, it simply cannot be connected to the voice platform until they are set.
+
+**What happens on a call.** Connecting a number hands it to Vapi without naming an assistant, so Vapi asks this API at every incoming call who answers (`assistant-request`). `services/phone.py` then checks the plan, the limits and the agent, and answers with an assistant made for this call. Outgoing calls get theirs the same way. The end-of-call report ends a call, puts it on the timeline and counts its minutes. If that report gets lost, the next tick of the worker fetches it.
+
+**Calls that start on their own.** Whoever ticks the box for a call on a form (see *Settings → Lead capture keys*), and everyone on an agent's call list, waits in `call_queue`. The worker calls `POST /api/v1/voice-webhooks/tick` once a minute, so it needs `API_INTERNAL_URL`, and beat has to run.
 
 This integration was built against the voice platform's publicly documented API shape and has not been exercised against a live account — verify the adapter (`apps/api/app/services/voice_platform.py`) against current provider documentation before relying on it in production.
 
@@ -290,22 +297,29 @@ Check spend with `GET /api/v1/ai/usage` (admin only), or read `public.ai_usage` 
 
 ## 9. Billing (Dodo Payments)
 
-Every new organization gets a 14-day free trial with every feature and up to 5 seats, no card required. When it ends without a subscription the workspace becomes read-only: every read still works, every write returns `402` (`code: subscription_inactive`), and admins see a banner pointing at **Settings -> Billing**. Plans are priced per seat per month:
+Every new organization gets a 14-day free trial with every feature and up to 5 seats, no card required. When it ends without a subscription the workspace becomes read-only: every read still works, every write returns `402` (`code: subscription_inactive`), and admins see a banner pointing at **Settings -> Billing**. Everyone who signs in has a seat. The people an admin chooses have an **AI seat** on top: only they use the AI features and control voice agents, and only they are billed for it.
 
-| Plan | Suggested price | Adds |
+| Plan | Suggested price a month | Adds |
 | --- | --- | --- |
-| Starter | $19 / seat | The full CRM: leads, opportunities, proposals, follow-ups, calendar sync, lead capture, reports, roles |
-| Growth | $49 / seat | AI assistant, call notes, proposal drafting, deal health, company research |
-| Scale | $99 / seat | AI voice agents and their document knowledge base |
+| Starter | $9 a person | The full CRM: leads, opportunities, proposals, follow-ups, calendar sync, lead capture, reports, roles |
+| Growth | $9 a person, and $20 more with an AI seat | AI assistant, call notes, proposal drafting, deal health, company research |
+| Scale | $9 a person, and $60 more with an AI seat. $0.20 for each started minute of calls | AI voice agents and their document knowledge base |
 
-The prices shown in the app come from `PLANS` in `apps/api/app/services/billing.py`; what customers are actually charged is the price on the Dodo product, so keep the two in step.
+The prices shown in the app come from `packages/billing`; what customers are actually charged is set at Dodo, so keep the two in step.
 
-1. In the [Dodo Payments dashboard](https://app.dodopayments.com) (start in test mode), create three **subscription** products, each billed monthly *per unit* (the unit is a seat). Put their ids in `DODO_PRODUCT_STARTER`, `DODO_PRODUCT_GROWTH` and `DODO_PRODUCT_SCALE`.
+1. In the [Dodo Payments dashboard](https://app.dodopayments.com) (start in test mode), set this up, everything billed monthly:
+   - A **meter** for the event `ai_call_minutes` that adds up (*sum*) the property `minutes`.
+   - Three **add-ons**: "Person" for $9 (`DODO_ADDON_PERSON`), "AI seat, Growth" for $20 (`DODO_ADDON_AI_GROWTH`) and "AI seat, Scale" for $60 (`DODO_ADDON_AI_SCALE`).
+   - Three **subscription products** for $9 each, which is the first person: Starter and Growth with a recurring price, Scale with a usage-based price of $9 fixed plus that meter at $0.20 a unit and no free units. Attach "Person" to all three and the matching AI seat to Growth and Scale. Their ids go into `DODO_PRODUCT_STARTER`, `DODO_PRODUCT_GROWTH` and `DODO_PRODUCT_SCALE`.
+
+   A plan is offered in the app once its product and add-ons are filled in. Ten people of whom five have AI on Scale are then one product, nine persons and five AI seats: $390.
 2. Create an API key and set `DODO_PAYMENTS_API_KEY`, with `DODO_PAYMENTS_ENVIRONMENT=test` (or `live`).
 3. Add a webhook endpoint pointing at `<API_PUBLIC_BASE_URL>/api/v1/billing-webhooks/dodo`, subscribed to the `subscription.*` events, and set its signing secret as `DODO_PAYMENTS_WEBHOOK_SECRET`. Locally, expose the API with a tunnel (e.g. ngrok) as for the voice agents.
 4. Set `WEB_APP_URL` so checkout and the customer portal return to the right place.
 
-How it fits together: the subscription state lives in `organization_subscriptions`, which only the service role can write (members can read their own row). Checkout creates a Dodo customer for the organization and stores its id; the webhook finds the organization by that stored customer id — never by the payload's metadata — verifies the Standard Webhooks signature, ignores duplicate deliveries and out-of-order events, and updates plan, status and seats. Plan changes and seat changes are prorated immediately; invoices, payment methods and cancellation are handled in Dodo's hosted customer portal. Inviting or reactivating a user beyond the seat count is refused with `402` (`code: seat_limit_reached`).
+How it fits together: the subscription state lives in `organization_subscriptions`, which only the service role can write (members can read their own row). Checkout creates a Dodo customer for the organization and stores its id; the webhook finds the organization by that stored customer id — never by the payload's metadata — verifies the Standard Webhooks signature, ignores duplicate deliveries and out-of-order events, and updates plan, status and seats. Plan changes and seat changes are prorated immediately; invoices, payment methods and cancellation are handled in Dodo's hosted customer portal. Inviting or reactivating a user beyond the seat count is refused with `402` (`code: seat_limit_reached`), and the database refuses a further AI seat once all are taken. The seats a customer pays for are read from the subscription's add-ons; if an event comes without them, the API asks Dodo.
+
+**Calls** are written to `call_usage` once, when they end, by the started minute. The worker reports them every five minutes, under the id of the call, so that nothing is charged twice. An admin sees the minutes under Settings → Billing and sets monthly limits for incoming and outgoing calls under Settings → AI calls, and for one agent in its own settings. The trial includes 30 minutes. **Try all of this in Dodo's test mode before the first customer**: it was built from their documentation and never run against a live account.
 
 ## 10. Legal
 
@@ -395,7 +409,9 @@ The frontend's `pnpm test` runs Vitest with `--passWithNoTests`; no frontend tes
 | A write succeeds via the service role but not as a logged-in user | A missing or misconfigured RLS policy for that table/operation — check `supabase/migrations/` for the relevant `CREATE POLICY` |
 | `pnpm dev` fails to start the API or worker | The corresponding `.venv` has not been created yet (Section 2) — the `dev` script points at `.venv/Scripts/uvicorn` (or `celery`), which does not exist until the virtual environment is created |
 | Scheduled jobs never run on Windows | The Celery beat scheduler needs its own process on Windows (Section 6.1) — the worker alone will not trigger scheduled tasks |
-| A voice call cannot be placed | Check, in order: the org's compliance acknowledgment (`POST /api/v1/voice-agents/compliance-ack`), the agent has a phone number assigned, `platform_assistant_id` is set (requires `VOICE_PLATFORM_API_KEY`), and the contact has `ai_call_consent = true` |
+| A voice call cannot be placed | Check, in order: the org's compliance acknowledgment (`POST /api/v1/voice-agents/compliance-ack`), the agent has a phone number assigned that shows as connected, `VOICE_PLATFORM_API_KEY` is set, you have an AI seat, this month's limit isn't reached, and the contact has a consent with its source noted |
+| Incoming calls ring but nobody answers | `API_PUBLIC_BASE_URL` has to be reachable from outside, `VOICE_PLATFORM_WEBHOOK_SECRET` set before the number was connected, and the agent active, assigned to the number and not outbound-only. The API log says `voice_inbound_…` with the reason |
+| People on a call list are never called | Beat is not running, or the worker can't reach `API_INTERNAL_URL`. The list itself says why someone was skipped or put off |
 | Every write returns 402 `subscription_inactive` | The organization's trial ended without a subscription (or its subscription lapsed). `GET /api/v1/billing` shows the state; it clears when Dodo's `subscription.active` webhook lands |
 | The web app builds but every API call fails in the browser | `NEXT_PUBLIC_API_URL` is baked in at build time — rebuild the web image after changing it, and make sure the web origin is in the API's `CORS_ORIGINS` |
 | Every AI endpoint returns 501 | `AI_ENABLED` is not `true`, or `OPENAI_API_KEY` is unset. `GET /api/v1/ai/status` says which |

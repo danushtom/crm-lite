@@ -1,0 +1,143 @@
+---
+import { getCollection } from "astro:content";
+import Call from "../components/Call.astro";
+import Closing from "../components/Closing.astro";
+import Faq from "../components/Faq.astro";
+import Shot from "../components/Shot.astro";
+import Page from "../layouts/Page.astro";
+import { brand, logos, plans, quotes, signUp, trialDays } from "../settings";
+import { inOrder } from "../pages";
+import opportunities from "../assets/shots/opportunities.webp";
+import lead from "../assets/shots/lead.webp";
+import opportunity from "../assets/shots/opportunity.webp";
+import followups from "../assets/shots/followups.webp";
+import reports from "../assets/shots/reports.webp";
+import timeline from "../assets/shots/timeline.webp";
+import voice from "../assets/shots/voice.webp";
+import script from "../assets/shots/script.webp";
+
+// The deal in the opening picture. `x` is the place along the line, in percent.
+const events = [
+  { x: 9, y: 34, title: "First call", text: "Your AI agent answers" },
+  { x: 21, y: 262, title: "Discovery", text: "Three of them, two of you" },
+  { x: 32, y: 40, title: "Proposal", text: "Version 1" },
+  { x: 42, y: 266, title: "Proposal", text: "Version 2, after questions" },
+  { x: 71, y: 262, title: "A short call", text: "The budget is settled" },
+  { x: 82, y: 6, title: "Won", text: "$84,000" },
+  { x: 93.5, y: 254, title: "Handover", text: "Delivery knows it all" },
+];
+const weeks = [
+  { when: "Week 1", title: "Know who you are about to call", text: "CRM Lite reads what is public about the company, names its sources, and writes a short brief: who they are, why now, and what to ask.", link: ["/features/ai-assistant", "Research and briefs"], shot: lead, clip: "brief", note: "Made-up company, example text.", alt: "A pre-call brief is written: who they are, why now, what to say and what to ask" },
+  { when: "Week 3", title: "Send version three, and know it is version three", text: "Start from a first draft made of your notes and their requirements. Every version keeps its value, its file and its answer.", link: ["/features/proposals", "Proposals"], shot: opportunity, clip: "proposal", note: "Made-up client, example text.", alt: "A first draft of a proposal is written, with a marked gap where the price is missing" },
+  { when: "Week 6", title: "Notice the silence before it costs you", text: "Every morning you see who is waiting for you. Every night CRM Lite looks for deals that have stalled, and says why it thinks so.", link: ["/features/follow-ups", "Follow-ups"], shot: followups, clip: "followups", alt: "A follow-up is completed and another one put off until tomorrow" },
+  { when: "Week 11", title: "Hand it over without starting again", text: "Won isn't the last stage here. The people who build it find every call, promise and file in one timeline.", link: ["/features/pipeline", "The pipeline"], shot: timeline, alt: "Timeline of a lead with calls, meetings, emails and stage changes" },
+];
+const faq = [
+  { q: "How do we get our AI agent on the phone?", a: "Connect a phone number from Twilio, pick a template and fill in the script. AI agents are part of the Scale plan, and you can try them during the trial. Only the people who control them cost more, and calls are billed by the minute. For calls you make, note how the contact agreed, and the agent does the rest." },
+  { q: "Who is it for?", a: "Agencies and studios that sell software projects: a few deals at a time, worth thousands, with several people on both sides. If you sell hundreds of small things a day, another CRM will suit you better." },
+  { q: "Does it read our emails or WhatsApp?", a: "No. You log an email or a message with a click, and calls by AI agents log themselves. Connections to mailboxes and WhatsApp don't exist yet." },
+  { q: "Can we change the stages?", a: "Not today. The twelve stages follow the way software projects are sold, from prospect to delivery, with places for on hold and later." },
+  { q: "Can we bring our contacts along?", a: "Yes, companies, contacts and leads from CSV files. CRM Lite recognises the columns, skips what it already has, and tells you what happened to each row." },
+  { q: "What happens after the trial?", a: "Nothing is charged by itself, as we never asked for a card. You can still read everything, and carry on once you choose a plan." },
+];
+const features = inOrder(await getCollection("features"));
+const data = [
+  { "@type": "SoftwareApplication", name: brand.name, applicationCategory: "BusinessApplication", operatingSystem: "Web browser", description: brand.description, url: Astro.site!.href, offers: plans.map((p) => ({ "@type": "Offer", name: p.name, price: p.price, priceCurrency: "USD" })) },
+  { "@type": "FAQPage", mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) },
+];
+---
+<Page data={data}>
+  <section class="beat ring">
+    <div class="wrap pair">
+      <div class="words">
+        <h1>Your AI picks up. You win the project</h1>
+        <p class="lead-text">{brand.name} gives your agency AI agents that answer the phone, call leads back and book the meetings. And a CRM that keeps every deal moving after that.</p>
+        <div class="buttons"><a class="button light" href={signUp} data-event="Start" data-where="hero">Try it for {trialDays} days</a><a class="button ghost" href="/contact" data-event="Demo" data-where="hero">Hear it yourself</a></div>
+      </div>
+      <Call />
+    </div>
+  </section>
+
+  <section class="band wrap">
+    <div class="section-head"><h2>Every call answered. Every lead called back</h2><p class="lead-text">Clients call the agency that picks up. With an AI agent on the line, that is you, in the evening and at weekends too.</p></div>
+    <dl class="facts">
+      <div><dt>Answers when you can't</dt><dd>It greets the caller by your name, finds out what they need, and answers questions from your own documents.</dd></div>
+      <div><dt>Calls while it's warm</dt><dd>New leads get a call back while they still remember writing to you.</dd></div>
+      <div><dt>Fills your calendar</dt><dd>It agrees on a time and books the meeting with the person who owns the deal.</dd></div>
+    </dl>
+    <p style="margin-top: 36px"><a class="button quiet" href="/ai-calls">Meet the AI agents</a></p>
+  </section>
+
+  <section class="band wrap pair turn">
+    <div class="text"><h2>The notes write themselves</h2><p class="lead-text">Summary, outcome, next step and every word of the call, on the client's timeline a moment later. Nobody has to type up anything.</p></div>
+    <Shot src={voice} clip="call" alt="A call is opened: the outcome, a summary, the next step and the whole conversation" note="Made-up people, example call." />
+  </section>
+
+  <section class="band wrap pair">
+    <div class="text"><h2>Set up like briefing a colleague</h2><p class="lead-text">Pick a job, pick a tone, fill in what to say and what to ask. You see how the call will go before the first one.</p></div>
+    <Shot src={script} clip="script" alt="The goal and the tone of a call are chosen, and a talking point is changed" />
+  </section>
+
+  <section class="beat">
+    <div class="wrap words">
+      <h2>The deal isn't lost. It's just gone quiet</h2>
+      <p class="lead-text">Big projects take months. {brand.name} notices when one falls silent, and gives you the nudge that brings it back.</p>
+    </div>
+    <div class="scroller" data-pulse tabindex="0" role="group" aria-label="An example deal over eleven weeks">
+      <div class="pulse">
+        <svg viewBox="0 0 1440 380" preserveAspectRatio="none" fill="none" stroke="#fff" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path class="live" pathLength="1" vector-effect="non-scaling-stroke" d="M0 190H100L122 104 148 262 166 190H276L296 136 318 244 334 190H436L458 100 484 256 502 190H582L600 142 622 246 638 190H648" />
+          <path class="live" pathLength="1" vector-effect="non-scaling-stroke" d="M968 190H996L1016 130 1038 250 1054 190H1146L1176 66 1208 300 1230 190H1322L1340 158 1358 226 1372 190H1440" style="animation-delay: 1.9s; animation-duration: 1.1s" />
+          <path d="M652 190H952" stroke="#ffd54a" stroke-width="4" stroke-dasharray="2 12" vector-effect="non-scaling-stroke" />
+        </svg>
+        <ul>
+          {events.map((e) => <li style={`--x: ${e.x}%; --y: ${e.y}px; --at: ${e.x / 100}`}><b>{e.title}</b><span>{e.text}</span></li>)}
+          <li class="nudge" style="--x: 56.5%; --y: 48px; --at: 0.6"><b>14 quiet days</b><span>No contact since version 2. Offer a short call to settle the budget.</span></li>
+        </ul>
+        <div class="weeks" aria-hidden="true"><span>Week 1</span><span>Week 4</span><span>Week 8</span><span>Week 11</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band wrap">
+    <div class="section-head"><h2>Few deals, large ones, all in view</h2><p class="lead-text">A pipeline made for project sales. Each deal shows its value, the kind of project, and when something last happened.</p></div>
+    <Shot src={opportunities} clip="pipeline" alt="Two deals are dragged to the next column, and the sums above the columns change" sizes="(max-width: 1240px) 94vw, 1180px" />
+  </section>
+
+  <section class="wrap weeks-list">
+    {weeks.map((w) => <div class="week"><p>{w.when}</p><div class="text"><h2>{w.title}</h2><p class="lead-text">{w.text}</p><p><a href={w.link[0]}>{w.link[1]}</a></p></div><Shot src={w.shot} alt={w.alt} clip={w.clip} note={w.note} /></div>)}
+  </section>
+
+  <section class="band wrap" style="padding-top: clamp(48px, 6vw, 80px)">
+    <div class="section-head"><h2>What it does for you</h2></div>
+    <div class="ways">{features.map((f) => <a href={`/features/${f.id}`}><h3>{f.data.name}</h3><p>{f.data.description}</p></a>)}</div>
+  </section>
+
+  <section class="band wrap pair turn">
+    <div class="text">
+      <h2>Which ad brought the client, not just the click</h2>
+      <p class="lead-text">Send the forms of your website and ads straight in. Campaign and source stay with the contact until the deal is won.</p>
+      <p><a href="/features/reports">Reports and sources</a></p>
+    </div>
+    <Shot src={reports} alt="Report with the weighted forecast, win rate, opportunities by stage and where deals come from" />
+  </section>
+
+  {(logos.length > 0 || quotes.length > 0) && (
+    <section class="band wrap">
+      <div class="section-head"><h2>Agencies that work with it</h2></div>
+      {logos.length > 0 && <div class="buttons">{logos.map((l) => <img src={l.file} alt={l.name} height="40" />)}</div>}
+      <dl class="facts two-wide">{quotes.map((q) => <div><dt>“{q.text}”</dt><dd>{q.name}, {q.role}, {q.company}</dd></div>)}</dl>
+    </section>
+  )}
+
+  <section class="wrap">
+    <div class="section-head"><h2>From ${plans[0].price} a month for each person</h2><p class="lead-text">All of it is open for {trialDays} days, without a card. <a href="/pricing">Work out what your team would pay</a></p></div>
+  </section>
+  <Faq items={faq} />
+  <Closing />
+</Page>
+<script>
+  // On a phone the line is wider than the screen: start where the deal goes quiet.
+  const line = document.querySelector<HTMLElement>("[data-pulse]")!;
+  line.scrollLeft = (line.scrollWidth - line.clientWidth) * 0.62;
+</script>

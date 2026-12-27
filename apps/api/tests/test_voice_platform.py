@@ -129,7 +129,7 @@ async def test_updating_an_assistant_resends_its_server_config(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_call_metadata_rides_on_assistant_overrides(monkeypatch):
+async def test_call_metadata_rides_on_the_assistant(monkeypatch):
     """Metadata is not a top-level field on a call. Sent there it is dropped, and every
     callback then arrives without the call_id the webhook resolves the organization from."""
     monkeypatch.setattr(settings, "voice_platform_api_key", "test-key", raising=False)
@@ -139,12 +139,20 @@ async def test_call_metadata_rides_on_assistant_overrides(monkeypatch):
     monkeypatch.setattr("app.services.voice_platform.get_http_client", lambda: fake_client)
 
     await voice_platform.place_outbound_call(
-        platform_assistant_id="asst-1",
+        assistant=voice_platform.assistant_body(
+            name="Ada", system_prompt="p", disclosure_script="d", voice_id=None, tools=[],
+            handoff_number="+14155550199", max_minutes=5, metadata={"call_id": "call-1"}, outbound=True,
+        ),
         to_number="+14155550123",
         from_number="+14155550100",
-        metadata={"call_id": "call-1"},
+        platform_number_id="number-1",
     )
 
     body = fake_client.calls[0][2]["json"]
-    assert body["assistantOverrides"]["metadata"] == {"call_id": "call-1"}
+    assert body["assistant"]["metadata"] == {"call_id": "call-1"}
     assert "metadata" not in body
+    # A connected number is named by its id, and no credentials go along.
+    assert body["phoneNumberId"] == "number-1" and "phoneNumber" not in body
+    # It can end the call, put someone through, and not go on forever.
+    assert [t["type"] for t in body["assistant"]["model"]["tools"]] == ["endCall", "transferCall"]
+    assert body["assistant"]["maxDurationSeconds"] == 360

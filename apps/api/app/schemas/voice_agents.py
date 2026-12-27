@@ -1,16 +1,17 @@
 """Voice agent, phone number, document and call schemas.
 
 See supabase/migrations/20260906000000_voice_agents.sql. Row visibility for `calls` is RLS's
-job (own the lead, or hold a full-access role); these schemas only shape the payloads.
+job (own the lead, control the agent, or be an admin); these schemas only shape the payloads.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 
 from dracara_ai.voice_script import GOALS, LEAD_FIELDS, TONES, TOOL_BRIEFS
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 
 from app.domain.enums import CallDirection, CallStatus, VoiceAgentDirection
 from app.schemas.common import APIModel, PatchModel, StrictAPIModel
@@ -85,6 +86,64 @@ class VoiceAgentDataAccess(StrictAPIModel):
     )
 
 
+class PriceItem(StrictAPIModel):
+    name: str = Field(min_length=1, max_length=120)
+    list_price: Decimal = Field(gt=0, lt=1_000_000_000_000, decimal_places=2)
+    lowest_price: Decimal = Field(
+        gt=0,
+        lt=1_000_000_000_000,
+        decimal_places=2,
+        description="The agent never goes below this, and is never told it.",
+    )
+    includes: str = Field(default="", max_length=300, description="What they get for it.")
+
+    @model_validator(mode="after")
+    def _lowest_is_lowest(self) -> "PriceItem":
+        if self.lowest_price > self.list_price:
+            raise ValueError("the lowest price can't be above the list price")
+        return self
+
+
+class NegotiationRules(StrictAPIModel):
+    """What this agent may negotiate. Applied by app/services/negotiation.py, not by the model."""
+
+    enabled: bool = False
+    currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
+    items: list[PriceItem] = Field(default_factory=list, max_length=20)
+    quote_discount_percent: int = Field(
+        default=0,
+        ge=0,
+        le=50,
+        description="How far it may go below the price already quoted on the lead's deal.",
+    )
+    may_give: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=10, description="Offered instead of a lower price."
+    )
+    may_ask: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=10, description="Asked for in return for a lower price."
+    )
+
+    @model_validator(mode="after")
+    def _something_to_negotiate(self) -> "NegotiationRules":
+        names = [item.name.strip().lower() for item in self.items]
+        if len(set(names)) != len(names):
+            raise ValueError("two items have the same name")
+        if self.enabled and not self.items and not self.quote_discount_percent:
+            raise ValueError("add an item with its prices, or a discount on quoted deals")
+        return self
+
+
+class Controller(APIModel):
+    """Someone an admin shared the agent with."""
+
+    id: str
+    full_name: str = ""
+    avatar_url: str | None = None
+    has_ai_seat: bool = Field(
+        default=False, description="Without one they see the agent, but can't control it."
+    )
+
+
 class ScriptPreviewStep(APIModel):
     label: str
     detail: str
@@ -129,6 +188,17 @@ class VoiceAgent(APIModel):
     phone_number_id: str | None = None
     disclosure_script: str
     is_active: bool = True
+    negotiation: NegotiationRules = Field(default_factory=NegotiationRules)
+    monthly_call_limit: int | None = Field(
+        default=None, description="Calls a month, incoming and outgoing together. Null: no limit."
+    )
+    handoff_number: str | None = Field(
+        default=None, description="A person's phone, for callers who ask for one."
+    )
+    controllers: list[Controller] = Field(default_factory=list)
+    can_control: bool = Field(
+        default=False, description="Whether the caller may change this agent and call with it."
+    )
     created_at: datetime | None = None
     updated_at: datetime | None = None
     version: int = Field(
@@ -152,6 +222,9 @@ class VoiceAgentCreate(StrictAPIModel):
     direction: VoiceAgentDirection = VoiceAgentDirection.OUTBOUND
     voice_id: str | None = Field(default=None, max_length=200)
     phone_number_id: str | None = None
+    negotiation: NegotiationRules | None = None
+    monthly_call_limit: int | None = Field(default=None, ge=0, le=1_000_000)
+    handoff_number: str | None = Field(default=None, max_length=32)
     system_prompt: str | None = Field(
         default=None,
         max_length=8_000,
@@ -172,6 +245,11 @@ class VoiceAgentUpdate(PatchModel):
     voice_id: str | None = Field(default=None, max_length=200)
     phone_number_id: str | None = None
     is_active: bool | None = None
+    negotiation: NegotiationRules | None = Field(default=None, description="Admins only.")
+    monthly_call_limit: int | None = Field(
+        default=None, ge=0, le=1_000_000, description="Admins only. Null: no limit."
+    )
+    handoff_number: str | None = Field(default=None, max_length=32, description="Admins only.")
     system_prompt: str | None = Field(
         default=None, max_length=8_000, deprecated=True, description="Deprecated; see VoiceAgentCreate."
     )
@@ -183,12 +261,27 @@ class PhoneNumber(APIModel):
     provider: str
     provider_number_sid: str | None = None
     assigned_voice_agent_id: str | None = None
+    connected: bool = Field(
+        default=False, description="Whether calls to this number reach the agents here."
+    )
     created_at: datetime | None = None
 
 
 class PhoneNumberCreate(StrictAPIModel):
     e164_number: str = Field(min_length=1, max_length=32, description="Already-owned Twilio number, e.g. +14155550100.")
     provider_number_sid: str | None = Field(default=None, max_length=64)
+    twilio_account_sid: str | None = Field(default=None, pattern=r"^AC[0-9a-fA-F]{32}$")
+    twilio_auth_token: SecretStr | None = Field(
+        default=None,
+        max_length=64,
+        description="Passed on to the voice platform, which needs it to use the number. Not kept.",
+    )
+
+    @model_validator(mode="after")
+    def _both_or_none(self) -> "PhoneNumberCreate":
+        if bool(self.twilio_account_sid) != bool(self.twilio_auth_token):
+            raise ValueError("the account SID and the auth token belong together")
+        return self
 
 
 class VoiceAgentDocument(APIModel):
@@ -230,7 +323,21 @@ class CallSummary(APIModel):
     created_at: datetime | None = None
 
 
+class CallOffer(APIModel):
+    """One round of a negotiation."""
+
+    item: str
+    currency: str
+    list_price: Decimal
+    their_offer: Decimal | None = None
+    our_offer: Decimal | None = None
+    in_return: str | None = None
+    result: Literal["countered", "agreed", "referred"]
+    created_at: datetime | None = None
+
+
 class Call(CallSummary):
+    offers: list[CallOffer] = Field(default_factory=list, description="Oldest first.")
     recording_url: str | None = None
     transcript: str | None = None
     summary: str | None = None
@@ -252,6 +359,55 @@ class OutboundCallRequest(StrictAPIModel):
     context_note: str | None = Field(default=None, max_length=2000)
 
 
+class ControllersUpdate(StrictAPIModel):
+    user_ids: list[str] = Field(
+        max_length=200, description="Everyone who controls this agent from now on, besides admins."
+    )
+
+
+class CallListCreate(StrictAPIModel):
+    contact_ids: list[str] = Field(min_length=1, max_length=200)
+    note: str | None = Field(
+        default=None, max_length=2000, description="Why you call them. The agent is told."
+    )
+    start_at: datetime | None = Field(default=None, description="Not before this. Null: now.")
+
+
+class CallListSkipped(APIModel):
+    contact_id: str
+    full_name: str
+    reason: str
+
+
+class CallListResult(APIModel):
+    added: int
+    skipped: list[CallListSkipped]
+
+
+class WaitingCall(APIModel):
+    id: str
+    contact_id: str
+    contact_name: str = ""
+    lead_id: str | None = None
+    reason: Literal["form", "list"]
+    note: str | None = None
+    status: Literal["waiting", "calling", "done", "skipped", "cancelled"]
+    due_at: datetime
+    attempts: int
+    detail: str | None = Field(default=None, description="Why it was put off or skipped.")
+    call_id: str | None = None
+    created_at: datetime | None = None
+
+
+class CancelledCalls(APIModel):
+    cancelled: int
+
+
+class TickResult(APIModel):
+    ended: int
+    placed: int
+
+
 class ScriptPreviewRequest(StrictAPIModel):
     """A draft, as the builder currently has it -- nothing here needs to be saved first."""
 
@@ -260,6 +416,7 @@ class ScriptPreviewRequest(StrictAPIModel):
     role_title: str = Field(default="", max_length=120)
     script: VoiceScript = Field(default_factory=VoiceScript)
     data_access: VoiceAgentDataAccess = Field(default_factory=VoiceAgentDataAccess)
+    negotiation: NegotiationRules = Field(default_factory=NegotiationRules)
 
 
 class ScriptPreview(APIModel):

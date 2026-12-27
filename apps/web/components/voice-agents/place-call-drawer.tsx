@@ -64,9 +64,7 @@ export function PlaceCallDrawer({ agent, trigger }: { agent: VoiceAgent; trigger
     },
   });
 
-  const notReady = !agent.platform_assistant_id
-    ? "This agent is not connected to the voice platform yet."
-    : !agent.phone_number_id
+  const notReady = !agent.phone_number_id
       ? "Assign a phone number to this agent before calling."
       : agent.direction === "inbound"
         ? "This agent is inbound-only. Change its direction to place calls."

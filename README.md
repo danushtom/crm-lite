@@ -1,8 +1,8 @@
-# Dracara Growth OS
+# CRM Lite
 
 A multi-tenant deal-flow command center for software services and consulting agencies, covering the full cycle from first outreach through delivery handoff and upsell.
 
-Unlike volume-oriented CRMs (Salesforce, HubSpot, Zoho), Dracara Growth OS is purpose-built for high-value, long-cycle software project sales: lead qualification, founder-level client intelligence, a follow-up engine, versioned proposals, pipeline scoring, and AI voice calling — organized around one opinionated pipeline instead of a generic object model.
+Unlike volume-oriented CRMs (Salesforce, HubSpot, Zoho), CRM Lite is purpose-built for high-value, long-cycle software project sales: lead qualification, founder-level client intelligence, a follow-up engine, versioned proposals, pipeline scoring, and AI voice calling — organized around one opinionated pipeline instead of a generic object model.
 
 For the full business and technical design record, including everything shipped since the original v1.0 scope, see [`tdd.md`](tdd.md).
 
@@ -37,7 +37,7 @@ Section 4 of [`tdd.md`](tdd.md) covers the original MVP scope in full; its chang
 
 ## 2. Architecture
 
-Dracara Growth OS is a decoupled client-server system inside a Turborepo monorepo, backed by Supabase for data, auth, storage, and row-level security.
+CRM Lite is a decoupled client-server system inside a Turborepo monorepo, backed by Supabase for data, auth, storage, and row-level security.
 
 | Layer | Technology | Responsibility |
 | --- | --- | --- |
@@ -67,6 +67,7 @@ crm-lite/
     web/          Next.js frontend            -- see apps/web/README.md
     api/          FastAPI backend              -- see apps/api/README.md
     worker/       Celery background jobs       -- see apps/worker/README.md
+    site/         Public website (Astro)       -- see apps/site/README.md and MARKETING.md
   packages/
     types/        Shared TypeScript types (mirrors the Pydantic schemas)
     ui/           Shared shadcn/ui component wrappers

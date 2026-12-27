@@ -1,0 +1,37 @@
+---
+import { getCollection } from "astro:content";
+import { app, brand, company, gtm, legal, newsletter, signIn } from "../settings";
+import { inOrder } from "../pages";
+const { bare = false } = Astro.props;
+const features = inOrder(await getCollection("features"));
+const compare = inOrder(await getCollection("compare"));
+const year = new Date().getFullYear();
+---
+<footer class="bottom">
+  <div class="wrap">
+    {!bare && (
+      <div class="maps">
+        <div>
+          <a class="logo" href="/"><img src="/favicon.svg" width="30" height="30" alt="" />{brand.name}</a>
+          <p>{brand.description}</p>
+          {newsletter && (
+            <form class="news" action={newsletter} method="post" target="_blank">
+              <label for="news">News about {brand.name}, about once a month</label>
+              <div><input id="news" name="email" type="email" required autocomplete="email" placeholder="you@company.com" /><button class="button small">Sign up</button></div>
+            </form>
+          )}
+        </div>
+        <nav aria-label="Features"><h2>Features</h2>{features.map((f) => <a href={`/features/${f.id}`}>{f.data.name}</a>)}</nav>
+        <nav aria-label="Decide"><h2>Decide</h2><a href="/pricing">Pricing</a><a href="/ai-calls">AI phone agents</a><a href="/security">Security</a>{compare.map((c) => <a href={`/compare/${c.id}`}>{brand.name} or {c.data.name}</a>)}</nav>
+        <nav aria-label="Company"><h2>Company</h2><a href="/blog">Blog</a><a href="/changelog">What's new</a><a href="/press">Press and brand</a><a href="/contact">Contact</a><a href={signIn}>Sign in</a></nav>
+      </div>
+    )}
+    <p class="small-print">
+      <span>© {year} <a href={company.site}>{company.name}</a>, {company.city}</span>
+      <a href="/notice">Legal notice and privacy</a>
+      {app && <a href={legal("terms")}>Terms</a>}
+      {app && <a href={legal("privacy")}>Privacy in the app</a>}
+      {gtm && <button type="button" data-consent-again>Cookies</button>}
+    </p>
+  </div>
+</footer>

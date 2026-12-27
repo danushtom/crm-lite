@@ -77,6 +77,12 @@ class CallRules(APIModel):
     retention_days: int | None = Field(
         description="Days until recordings and transcripts are deleted. Null: they are kept."
     )
+    calls_in_limit: int | None = Field(
+        default=None, description="Incoming calls agents take in a calendar month (UTC). Null: no limit."
+    )
+    calls_out_limit: int | None = Field(
+        default=None, description="Outgoing calls agents make in a calendar month (UTC). Null: no limit."
+    )
 
 
 class CallRulesUpdate(PatchModel):
@@ -84,6 +90,8 @@ class CallRulesUpdate(PatchModel):
     hours_start: int | None = Field(default=None, ge=8, le=20)
     hours_end: int | None = Field(default=None, ge=9, le=21)
     retention_days: int | None = Field(default=None, ge=7, le=3650)
+    calls_in_limit: int | None = Field(default=None, ge=0, le=1_000_000)
+    calls_out_limit: int | None = Field(default=None, ge=0, le=1_000_000)
 
     @model_validator(mode="after")
     def _hours_make_sense(self) -> "CallRulesUpdate":

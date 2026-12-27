@@ -9,20 +9,22 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  Input,
   Skeleton,
   cn,
   liftOnHover,
 } from "@dracara/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Loader2, Minus, Plus } from "lucide-react";
+import { Check, ExternalLink, Loader2 } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { BackLink } from "@/components/shared/record";
 import { ErrorState } from "@/components/shared/states";
 import { apiFetch } from "@/lib/api";
-import { BILLING_QUERY_KEY, FEATURE_LABELS, useBilling } from "@/lib/billing";
+import { CallsCard } from "@/components/billing/calls-card";
+import { Stepper } from "@/components/shared/stepper";
+import { BILLING_QUERY_KEY, FEATURE_LABELS, dollars, useBilling } from "@/lib/billing";
 import { useApiMutation } from "@/lib/use-api-mutation";
 import { planLabel, statusLabel } from "@/components/billing/plan-labels";
 
@@ -40,7 +42,12 @@ export default function BillingPage() {
 function BillingInner() {
   const qc = useQueryClient();
   const params = useSearchParams();
-  const { data, error, refetch } = useBilling();
+  const { data: loaded, error, refetch } = useBilling();
+  // The banner above asks for the plan too, and often has it before this page wakes up. The first
+  // drawing still has to look like the server's, or React throws it away and starts again.
+  const [awake, setAwake] = useState(false);
+  useEffect(() => setAwake(true), []);
+  const data = awake ? loaded : undefined;
   const returnedFromCheckout = params.get("checkout") === "success";
 
   // The subscription is recorded by Dodo's webhook, which can land a few seconds after the
@@ -68,7 +75,7 @@ function BillingInner() {
         <BackLink href="/settings">Settings</BackLink>
         <h2 className="text-lg font-semibold tracking-tight">Plan &amp; billing</h2>
         <p className="text-sm text-muted-foreground">
-          Priced per active user, billed monthly. Payments are processed by Dodo Payments, which
+          Everyone who signs in has a seat, and the people you choose have AI on top. Billed monthly. Payments are processed by Dodo Payments, which
           also handles sales tax and invoices.
         </p>
       </div>
@@ -94,6 +101,7 @@ function BillingInner() {
             </div>
           ) : null}
           <CurrentPlanCard billing={data} />
+          {data.features.includes("voice_agents") ? <CallsCard billing={data} /> : null}
           {!data.configured ? (
             <Card>
               <CardContent className="py-5 text-sm text-muted-foreground">
@@ -119,8 +127,6 @@ function CurrentPlanCard({ billing }: { billing: BillingOverview }) {
     errorTitle: "Could not open the billing portal",
   });
 
-  const seatPct = billing.seat_limit ? Math.min(100, (billing.seats_used / billing.seat_limit) * 100) : 100;
-
   return (
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
@@ -141,18 +147,11 @@ function CurrentPlanCard({ billing }: { billing: BillingOverview }) {
         ) : null}
       </CardHeader>
       <CardContent className="grid grid-cols-1 gap-6 sm:grid-cols-3">
-        <div className="space-y-2">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Seats</p>
-          <p className="text-sm">
-            <span className="text-lg font-semibold tabular-nums">{billing.seats_used}</span>
-            <span className="text-muted-foreground"> of {billing.seat_limit} in use</span>
-          </p>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            <div
-              className={cn("h-full rounded-full transition-[width] duration-700 ease-out", seatPct >= 100 ? "bg-amber-500" : "bg-[hsl(var(--primary))]")}
-              style={{ width: `${seatPct}%` }}
-            />
-          </div>
+        <div className="space-y-4">
+          <Seats label="People" used={billing.seats_used} limit={billing.seat_limit} />
+          {billing.access === "paid" && billing.ai_seat_limit > 0 ? (
+            <Seats label="With AI" used={billing.ai_seats_used} limit={billing.ai_seat_limit} href="/agents" />
+          ) : null}
         </div>
         <div className="space-y-2">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -184,16 +183,43 @@ function CurrentPlanCard({ billing }: { billing: BillingOverview }) {
   );
 }
 
+function Seats({ label, used, limit, href }: { label: string; used: number; limit: number; href?: string }) {
+  const share = limit ? Math.min(100, (used / limit) * 100) : 100;
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="flex items-baseline gap-1 text-sm">
+        <span className="text-lg font-semibold tabular-nums">{used}</span>
+        <span className="text-muted-foreground">of {limit} in use</span>
+        {href ? (
+          <Link href={href} className="ml-auto text-xs font-medium underline underline-offset-2">Choose who</Link>
+        ) : null}
+      </p>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+        <div
+          className={cn("h-full rounded-full transition-[width] duration-700 ease-out", share >= 100 ? "bg-amber-500" : "bg-[hsl(var(--primary))]")}
+          style={{ width: `${share}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function PlanPicker({ billing }: { billing: BillingOverview }) {
   const qc = useQueryClient();
   const minSeats = Math.max(1, billing.seats_used);
   const [seats, setSeats] = useState(() => Math.max(minSeats, billing.seats ?? minSeats));
+  const minAi = Math.max(1, billing.has_subscription ? billing.ai_seats_used : 1);
+  const [aiSeats, setAiSeats] = useState(() => Math.max(minAi, billing.ai_seats ?? 1));
+  // More people with AI than people makes no sense, whichever of the two was changed last.
+  const withAi = Math.min(Math.max(minAi, aiSeats), Math.max(minSeats, seats));
+  const choice = (plan: PlanId) => JSON.stringify({ plan, seats: Math.max(minSeats, seats), ai_seats: plan === "starter" ? 0 : withAi });
 
   const checkout = useApiMutation({
     mutationFn: (plan: PlanId) =>
       apiFetch<{ checkout_url: string }>("/billing/checkout", {
         method: "POST",
-        body: JSON.stringify({ plan, seats }),
+        body: choice(plan),
       }),
     onSuccess: ({ checkout_url }) => {
       window.location.href = checkout_url;
@@ -205,7 +231,7 @@ function PlanPicker({ billing }: { billing: BillingOverview }) {
     mutationFn: (plan: PlanId) =>
       apiFetch<{ accepted: boolean }>("/billing/change-plan", {
         method: "POST",
-        body: JSON.stringify({ plan, seats }),
+        body: choice(plan),
       }),
     onSuccess: () => {
       toast.success("Plan change requested", { description: "Your plan updates here within a few seconds." });
@@ -216,13 +242,16 @@ function PlanPicker({ billing }: { billing: BillingOverview }) {
 
   const pending = checkout.isPending || changePlan.isPending;
   const isCurrent = (plan: PlanInfo) =>
-    billing.has_subscription && billing.plan === plan.id && billing.seats === seats;
+    billing.has_subscription &&
+    billing.plan === plan.id &&
+    billing.seats === seats &&
+    (plan.ai_seat_usd === 0 || billing.ai_seats === withAi);
 
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-base font-semibold">{billing.has_subscription ? "Change plan or seats" : "Choose a plan"}</h2>
+          <h2 className="text-base font-semibold">{billing.has_subscription ? "Change plan or people" : "Choose a plan"}</h2>
           <p className="text-sm text-muted-foreground">
             {billing.has_subscription
               ? "Changes are prorated immediately against your saved payment method."
@@ -232,45 +261,9 @@ function PlanPicker({ billing }: { billing: BillingOverview }) {
           </p>
         </div>
         {billing.can_manage ? (
-          <div className="flex items-center gap-2">
-            <label htmlFor="seats" className="text-sm font-medium">
-              Seats
-            </label>
-            <div className="flex items-center rounded-full border border-input bg-card p-0.5">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => setSeats((s) => Math.max(minSeats, s - 1))}
-                disabled={seats <= minSeats}
-                aria-label="Fewer seats"
-              >
-                <Minus className="h-4 w-4" />
-              </Button>
-              <Input
-                id="seats"
-                type="number"
-                inputMode="numeric"
-                min={minSeats}
-                max={1000}
-                value={seats}
-                onChange={(e) => {
-                  const n = Number.parseInt(e.target.value, 10);
-                  if (Number.isFinite(n)) setSeats(Math.min(1000, Math.max(1, n)));
-                }}
-                onBlur={() => setSeats((s) => Math.max(minSeats, s))}
-                className="h-8 w-14 border-0 px-1 text-center tabular-nums shadow-none"
-              />
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => setSeats((s) => Math.min(1000, s + 1))}
-                aria-label="More seats"
-              >
-                <Plus className="h-4 w-4" />
-              </Button>
-            </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <Stepper id="seats" label="People" value={seats} onChange={setSeats} min={minSeats} max={1000} />
+            <Stepper id="ai-seats" label="With AI" value={withAi} onChange={setAiSeats} min={minAi} max={Math.max(minSeats, seats)} />
           </div>
         ) : null}
       </div>
@@ -287,18 +280,27 @@ function PlanPicker({ billing }: { billing: BillingOverview }) {
                   {onPlan ? <Badge>Current</Badge> : plan.id === "growth" ? <Badge variant="secondary">Popular</Badge> : null}
                 </div>
                 <p>
-                  <span className="text-2xl font-semibold tabular-nums">${plan.price_per_seat_usd}</span>
-                  <span className="text-sm text-muted-foreground"> / seat / month</span>
+                  <span className="text-2xl font-semibold tabular-nums">${plan.price_per_seat_usd + plan.ai_seat_usd}</span>
+                  <span className="text-sm text-muted-foreground">
+                    {plan.ai_seat_usd > 0 ? " / person with AI / month" : " / person / month"}
+                  </span>
                 </p>
+                {plan.ai_seat_usd > 0 ? (
+                  <p className="text-xs text-muted-foreground">Everyone else ${plan.price_per_seat_usd}</p>
+                ) : null}
                 <CardDescription>{plan.description}</CardDescription>
               </CardHeader>
               <CardContent className="mt-auto space-y-3">
-                <p className="text-sm text-muted-foreground">
-                  {seats} seat{seats === 1 ? "" : "s"} ·{" "}
-                  <span className="font-medium text-foreground tabular-nums">
-                    ${(plan.price_per_seat_usd * seats).toLocaleString()}
+                <p className="text-sm text-muted-foreground tabular-nums">
+                  {plan.ai_seat_usd > 0
+                    ? `${withAi} with AI, ${seats - withAi} without`
+                    : `${seats} ${seats === 1 ? "person" : "people"}`}
+                  {": "}
+                  <span className="font-medium text-foreground">
+                    ${(plan.price_per_seat_usd * seats + plan.ai_seat_usd * withAi).toLocaleString()}
                   </span>{" "}
                   / month
+                  {plan.features.includes("voice_agents") && billing.calls ? `, and ${dollars(billing.calls.cents_per_minute)} for a minute of calls` : ""}
                 </p>
                 {billing.can_manage ? (
                   <Button
@@ -314,7 +316,7 @@ function PlanPicker({ billing }: { billing: BillingOverview }) {
                         ? "Current plan"
                         : billing.has_subscription
                           ? onPlan
-                            ? "Update seats"
+                            ? "Save changes"
                             : `Switch to ${plan.name}`
                           : `Choose ${plan.name}`}
                   </Button>

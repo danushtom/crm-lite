@@ -17,6 +17,10 @@ class Agent(APIModel):
     role_name: str = Field(description="Denormalized from the role for display; not writable here.")
     avatar_url: str | None = None
     is_active: bool = True
+    has_ai_seat: bool = Field(
+        default=False,
+        description="May use AI and control the voice agents shared with them. Billed on top.",
+    )
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -56,6 +60,9 @@ class AgentUpdate(PatchModel):
     full_name: str | None = Field(default=None, max_length=200)
     role_id: str | None = None
     is_active: bool | None = None
+    has_ai_seat: bool | None = Field(
+        default=None, description="Refused when all AI seats of the plan are taken."
+    )
     timezone: str | None = Field(
         default=None,
         max_length=64,

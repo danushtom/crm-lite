@@ -1,0 +1,62 @@
+---
+import Call from "../components/Call.astro";
+import Closing from "../components/Closing.astro";
+import Faq from "../components/Faq.astro";
+import Shot from "../components/Shot.astro";
+import Page from "../layouts/Page.astro";
+import { signUp } from "../settings";
+import script from "../assets/shots/script.webp";
+import prices from "../assets/shots/prices.webp";
+import voice from "../assets/shots/voice.webp";
+const jobs = [
+  ["Takes every call you can't", "In the evening, at the weekend, while you are in a workshop. The caller talks to someone at once instead of to a mailbox."],
+  ["Calls new leads back", "A form comes in, and the agent rings while they still remember filling it in."],
+  ["Finds out what matters", "What they need, by when, with what budget and who decides. In a conversation, not a questionnaire."],
+  ["Books the meeting", "It agrees on a time and puts it into the calendar of the person who owns the deal."],
+  ["Settles the price", "It starts at your list price, gives a little for something in return, and never goes below the limit you set."],
+  ["Wakes up old leads", "Projects that were too early last year may be right today. Your agent asks each of them."],
+];
+const manners = [
+  ["A friendly introduction", "It says who is calling and that it is an AI. People like to know, and then they talk."],
+  ["The right moment", "It calls the people who agreed to it, at a good hour where they are."],
+  ["Your word, not its own", "Prices and promises come from your price list and your documents. For anything else, a colleague decides."],
+];
+const faq = [
+  { q: "How do we get started?", a: "Connect a phone number from Twilio, choose what the agent should do, and fill in the script. There are templates to start from, and you see how the call will go before the first one." },
+  { q: "Can callers speak to a person?", a: "Of course. Give your agent a colleague's number, and it puts them through. Otherwise it offers a call back and puts it on that colleague's list." },
+  { q: "How far does it go on a price?", a: "As far as you say. For everything you sell, you set the list price and the lowest one, and what it may ask for in return, such as half of it up front. It isn't told the lowest price, so nobody can talk it out of it. If a caller wants less, you get a task with their offer. What is agreed counts once you have confirmed it in writing." },
+  { q: "Who in our team controls an agent?", a: "You share each agent with the people you choose. They change its script, call with it and see its calls. Prices, limits and phone numbers stay with your admins." },
+  { q: "Does it call new leads by itself?", a: "Yes, if they ask for it. Add a box to your form that people tick for a call by your assistant, and it rings them within minutes, or in the morning if it is late where they are. For older leads, pick the people and the agent calls one after another." },
+  { q: "Will people notice that it is an AI?", a: "It tells them, in its first sentence. What they get is an answer right away, and a meeting instead of a mailbox." },
+  { q: "Do we need permission to call someone?", a: "For calls you make, usually yes, and CRM Lite makes it easy: you note once how a contact agreed, and the agents only call those who did. If somebody would rather not be called, that is remembered. Rules differ from country to country, so have a quick look at yours, or ask us where to start." },
+  { q: "How long are calls kept?", a: "As long as you like. You choose the number of days for recordings and transcripts, and the summaries stay." },
+];
+---
+<Page>
+  <section class="beat ring">
+    <div class="wrap pair">
+      <div class="words">
+        <h1>Your best colleague on the phone never sleeps</h1>
+        <p class="lead-text">AI agents that answer your calls, ring your leads back and fill your calendar with meetings. They sound friendly, know your offer and write everything down.</p>
+        <div class="buttons"><a class="button light" href={signUp} data-event="Start" data-where="ai-calls">Try it for 14 days</a><a class="button ghost" href="/contact" data-event="Demo" data-where="ai-calls">Hear one yourself</a></div>
+      </div>
+      <Call />
+    </div>
+  </section>
+  <section class="band wrap"><div class="section-head"><h2>Six jobs it takes off your desk</h2></div><dl class="facts">{jobs.map(([a, b]) => <div><dt>{a}</dt><dd>{b}</dd></div>)}</dl></section>
+  <section class="band wrap pair turn">
+    <div class="text"><h2>You read it before you ring back</h2><p class="lead-text">A moment after the call you have the summary, the outcome, the next step and every word. All of it on the client's timeline, where the whole team finds it.</p></div>
+    <Shot src={voice} clip="call" alt="A call is opened: the outcome, a summary, the next step and the whole conversation" note="Made-up people, example call." />
+  </section>
+  <section class="band wrap pair">
+    <div class="text"><h2>Briefed like a new colleague</h2><p class="lead-text">Give it a name, a job and a tone. Tell it what to say, what to ask and how to handle doubts. Upload your price list and your answers to common questions. No technical knowledge needed.</p><p><a href="/features/voice-agents">Everything you can set</a></p></div>
+    <Shot src={script} clip="script" alt="The goal and the tone of a call are chosen, and a talking point is changed" />
+  </section>
+  <section class="band wrap pair turn">
+    <div class="text"><h2>It haggles, and you set the limits</h2><p class="lead-text">Say what something costs, how low you would go, and what you want in return. It starts at the list price, comes down in small steps, and never below your limit. Beyond that, the decision lands on your list, with the caller's offer.</p></div>
+    <Shot src={prices} clip="prices" alt="Negotiating is switched on, a list price and a lowest price are entered, and what the agent asks for in return" />
+  </section>
+  <section class="band wrap"><div class="section-head"><h2>Good manners are built in</h2><p class="lead-text">The things that make a call pleasant, and proper, are taken care of. You don't have to think of them.</p></div><dl class="facts">{manners.map(([a, b]) => <div><dt>{a}</dt><dd>{b}</dd></div>)}</dl></section>
+  <Faq items={faq} />
+  <Closing title="Let it take your next call" text="AI agents are part of the 14-day trial, with everything else. No card needed." />
+</Page>

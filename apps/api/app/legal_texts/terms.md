@@ -27,6 +27,8 @@ Calls made by an AI are strictly regulated in many countries, and fines can appl
 - You do not call emergency services, hospitals, or numbers that charge the person called.
 - You do not remove or talk over the notice that they are speaking to an AI and that the call may be recorded.
 
+An agent can talk about prices within the limits that you set. It says that a price counts once you have confirmed it in writing. Confirm only what you want to stand by: we are no party to what you and your customers agree on.
+
 The service asks for the consent, keeps to calling hours, and remembers who does not want to be called. That helps you to follow the law, but does not replace checking what applies to you. We may stop calls at once if there are signs that these rules are broken.
 
 ## 5. AI in general
@@ -50,7 +52,8 @@ If you think that something in the service is illegal or infringes your rights, 
 ## 7. Trial, plans and payment
 
 - A new workspace is free for {{trial_days}} days. No payment details are needed. If you do not choose a plan, nothing is charged, and the workspace can then only be read.
-- Plans are priced per person and month. The price, with taxes, is shown before you order. A plan renews every month until you cancel it.
+- Plans are priced per person and month, with a higher price for the people you choose to have AI. The price, with taxes, is shown before you order. A plan renews every month until you cancel it.
+- Calls by AI agents are charged on top, by the started minute, incoming and outgoing. Calls nobody answers are free. The price of a minute and what you have used are shown under Settings → Billing, and you can set a monthly limit. The trial includes {{trial_minutes}} minutes. Your phone company, such as Twilio, bills you for the line.
 - You can cancel at any time under Settings → Billing. The plan then ends with the month that is already paid. Deleting the workspace cancels it at once.
 {{?billing}}- Payments are handled by Dodo Payments, who is the seller to you, sends the invoices and takes care of taxes. Its own terms apply to the payment.
 - We may change prices for the time after your next renewal, and tell you at least 30 days before.

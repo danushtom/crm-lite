@@ -1,0 +1,24 @@
+---
+import { company, lead } from "../settings";
+interface Props { form: string; topic?: string; button?: string }
+const { form, topic, button = "Send" } = Astro.props;
+const failed = `That didn't work. Your text is still here: please try again, or write to ${company.email}.`;
+---
+{lead.url ? (
+  <form class="lead" data-lead={lead.url} data-key={lead.key} data-form={form} data-failed={failed}>
+    <div class="two">
+      <p><label for={`${form}-name`}>Your name</label><input id={`${form}-name`} name="name" required maxlength="200" autocomplete="name" /></p>
+      <p><label for={`${form}-email`}>Work email</label><input id={`${form}-email`} name="email" type="email" required maxlength="200" autocomplete="email" /></p>
+      <p><label for={`${form}-company`}>Company</label><input id={`${form}-company`} name="company" required maxlength="200" autocomplete="organization" /></p>
+      <p><label for={`${form}-size`}>People on the team</label><select id={`${form}-size`} name="size"><option value="">Choose</option><option>1 to 5</option><option>6 to 20</option><option>21 to 50</option><option>More than 50</option></select></p>
+    </div>
+    {topic ? <input type="hidden" name="topic" value={topic} /> : null}
+    <p><label for={`${form}-message`}>What do you sell, and what goes wrong today? <span>Optional</span></label><textarea id={`${form}-message`} name="message" rows="4" maxlength="1500"></textarea></p>
+    <p class="trap" aria-hidden="true"><label for={`${form}-empty`}>Leave this empty</label><input id={`${form}-empty`} name="leave_empty" tabindex="-1" autocomplete="off" /></p>
+    <p class="error" data-note role="alert" hidden></p>
+    <button class="button" type="submit">{button}</button>
+    <p class="fine">We use this to answer you, and for nothing else. <a href="/notice#messages">How we treat it</a></p>
+  </form>
+) : (
+  <div class="lead"><p>Write to <a href={`mailto:${company.email}`}>{company.email}</a>. Say what you sell and what you use today, and we will set the demo up to match.</p></div>
+)}

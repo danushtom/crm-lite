@@ -18,6 +18,8 @@ UNVERSIONED_ALLOWED = {"/", "/health", "/health/live", "/health/ready"}
 #: app/core/webhook_security.py). A logged-in user never calls these directly.
 SIGNATURE_VERIFIED_ALLOWED = {
     f"{API_V1_PREFIX}/voice-webhooks/platform/events",
+    # The worker's nudge once a minute, with a token derived from the service role key.
+    f"{API_V1_PREFIX}/voice-webhooks/tick",
     # Dodo Payments subscription events, verified by Standard Webhooks signature.
     f"{API_V1_PREFIX}/billing-webhooks/dodo",
 }

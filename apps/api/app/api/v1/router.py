@@ -69,7 +69,9 @@ api_router.include_router(organizations.router)
 api_router.include_router(own_data.router)
 api_router.include_router(legal.router)
 api_router.include_router(billing.router)
-api_router.include_router(ai.router, dependencies=[Depends(plan_gate(FEATURE_AI))])
+api_router.include_router(ai.router, dependencies=[Depends(plan_gate(FEATURE_AI, ai_seat=True))])
+# Who may control which agent is decided there, agent by agent: admins without an AI seat still set
+# numbers, limits and who an agent is shared with.
 api_router.include_router(
     voice_agents.router, dependencies=[Depends(plan_gate(FEATURE_VOICE_AGENTS))]
 )

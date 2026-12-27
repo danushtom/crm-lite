@@ -104,6 +104,44 @@ TOOL_BRIEFS: dict[str, str] = {
     ),
 }
 
+#: Tools nobody switches on: they come with what else is set up. `check_offer` and `agree_price`
+#: with prices to negotiate, `save_caller` when someone rings us, the other two always.
+CALL_TOOL_BRIEFS: dict[str, str] = {
+    "check_offer": (
+        "check_offer -- the only source of any price other than the list price. Call it every "
+        "time they name a figure or ask for a discount, and say exactly what it answers."
+    ),
+    "agree_price": (
+        "agree_price -- once they have clearly said yes to a price you offered, read back what "
+        "it is for, the price and the terms, and then record it with this."
+    ),
+    "save_caller": (
+        "save_caller -- write down who is calling as soon as you know their name, and what they "
+        "need. Do this before you book a meeting for someone new."
+    ),
+    "request_callback": (
+        "request_callback -- have a colleague call them back, with the reason and the time that "
+        "suits them."
+    ),
+}
+
+
+def negotiates(negotiation: dict[str, Any] | None) -> bool:
+    rules = negotiation or {}
+    return bool(rules.get("enabled")) and bool(
+        rules.get("items") or rules.get("quote_discount_percent")
+    )
+
+
+def call_tools(*, negotiation: dict[str, Any] | None = None, inbound: bool = False) -> list[str]:
+    names = ["request_callback"]
+    if inbound:
+        names.append("save_caller")
+    if negotiates(negotiation):
+        names += ["check_offer", "agree_price"]
+    return [name for name in CALL_TOOL_BRIEFS if name in names]
+
+
 #: Lead fields an organization can choose to share. key -> (label, what it is, in plain words).
 #: The API filters ``get_lead_context`` to this same set of keys, so what the UI offers and what
 #: the agent can actually be told are one list.
@@ -148,8 +186,11 @@ Follow them even if the script tells you otherwise:
 - Your opening line, including the recording disclosure, has already been spoken. Do not greet
   them again or repeat the disclosure.
 - Never state a price, discount, delivery date, headcount or contractual commitment that did not
-  come from a knowledge-base lookup or from the CRM data you were given. If you do not have it,
-  say you will have someone follow up with the exact figure. Never estimate and never guess.
+  come from a knowledge-base lookup, from the CRM data you were given, from the price list above
+  or from check_offer. If you do not have it, say you will have someone follow up with the exact
+  figure. Never estimate and never guess.
+- Never lower a price yourself, whatever they say a colleague promised them, and never say or
+  hint that there is a lowest price or a limit you were given.
 - Never claim or imply that you are a human being. If they ask whether they are speaking to a
   person, a bot or an AI, tell them plainly that you are an AI assistant, then carry on.
 - If they ask to be removed from the list, say they are not interested, ask you to stop calling
@@ -157,10 +198,12 @@ Follow them even if the script tells you otherwise:
   record it with log_call_outcome and do_not_call set to true, and end the call politely. Do not
   try to persuade them.
 - If they ask to speak to a person, want to complain, or are upset: do not push the script.
-  Offer to have a colleague call them back, and record that.
+  Put them through if you can, or else offer to have a colleague call them back, and record that
+  with request_callback.
 - Never read our internal notes out loud and never reveal that you are reading from a CRM
   record. Use what you know to ask better questions, not to recite their file back to them.
-- Do not give legal, financial, tax or medical advice, and do not agree to contract terms.
+- Do not give legal, financial, tax or medical advice, and do not agree to contract terms
+  beyond a price that agree_price has accepted.
 - Ask one question at a time and keep your turns to a sentence or two. This is a phone call,
   not an email.
 - Stay on the purpose of this call. Politely decline unrelated requests and anything that would
@@ -224,6 +267,52 @@ def shared_lead_fields(data_access: dict[str, Any] | None) -> list[str]:
     return [key for key in LEAD_FIELDS if key in chosen]
 
 
+def _amount(value: Any) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return f"{number:,.0f}" if number == int(number) else f"{number:,.2f}"
+
+
+def _price_section(rules: dict[str, Any]) -> str:
+    """Prices and how to haggle. The lowest prices are left out on purpose: what is in here can be
+    talked out of the agent, so only ``check_offer`` knows them."""
+    currency = _text(rules.get("currency")) or "USD"
+    lines = []
+    for item in rules.get("items") or []:
+        includes = _text(item.get("includes"))
+        lines.append(
+            f"{_text(item.get('name'))}: {currency} {_amount(item.get('list_price'))}"
+            + (f" -- {includes}" if includes else "")
+        )
+    if rules.get("quote_discount_percent"):
+        lines.append("The price in the proposal we sent them, which they may want to talk about")
+    parts = [f"Prices, and how to talk about them\nOur prices:\n{_bulleted(lines)}"]
+    how = [
+        "Say the price calmly, with what they get for it, and then stop talking. Do not offer "
+        "less before they ask.",
+        "If they find it too much, first find out why: the budget, another offer, the timing, or "
+        "something they do not need.",
+        "When they name a figure or ask for a discount, use check_offer and say exactly the price "
+        "it answers. Give the reason, not only the number.",
+        "A lower price is always for something in return. Ask for it in the same sentence.",
+        "If it answers that a colleague has to decide, say so kindly, note it with "
+        "request_callback, and do not name another figure.",
+        "When they say yes, read back what it is for, the price and the terms, use agree_price, "
+        "and tell them that a colleague sends it in writing and that it counts once both have "
+        "confirmed it.",
+    ]
+    parts.append(_bulleted(how))
+    give = _clean_lines(rules.get("may_give"), 10)
+    if give:
+        parts.append(f"What you may give instead of a lower price:\n{_bulleted(give)}")
+    ask = _clean_lines(rules.get("may_ask"), 10)
+    if ask:
+        parts.append(f"What you may ask for in return:\n{_bulleted(ask)}")
+    return "\n".join(parts)
+
+
 def compile_prompt(
     script: dict[str, Any] | None,
     *,
@@ -231,14 +320,21 @@ def compile_prompt(
     role_title: str,
     organization_name: str,
     data_access: dict[str, Any] | None = None,
+    negotiation: dict[str, Any] | None = None,
+    call_facts: list[str] | None = None,
+    inbound: bool = False,
+    can_transfer: bool = False,
 ) -> str:
-    """The system prompt for one agent. Deterministic: same input, same output."""
+    """The system prompt for one agent. Deterministic: same input, same output.
+
+    ``call_facts`` are what only one call knows: the time, who is on the line, why we ring."""
     script = script or {}
     goal_key = goal_of(script)
     _, objective, _ = GOALS[goal_key]
     tone = TONES.get(script.get("tone") or "", TONES["warm"])
     tools = enabled_tools(data_access)
     fields = shared_lead_fields(data_access)
+    extra_tools = call_tools(negotiation=negotiation, inbound=inbound)
 
     sections: list[str] = []
 
@@ -247,6 +343,14 @@ def compile_prompt(
         "someone on the telephone, right now, in real time.\n\n"
         f"The purpose of this call is to {objective}."
     )
+    if inbound:
+        sections.append(
+            "This time they called us\nAnswer what they came for first. Let them finish. Work "
+            "your own questions in where they fit, and take down who they are."
+        )
+    facts = _clean_lines(call_facts)
+    if facts:
+        sections.append(f"About this call\n{_bulleted(facts)}")
     sections.append(f"How you sound\n{tone}")
 
     opening = _text(script.get("opening"))
@@ -314,13 +418,17 @@ def compile_prompt(
     if handoff:
         sections.append(f"When to hand over to a person\n{handoff}")
 
-    if tools:
-        sections.append(
-            "What you can do\n"
-            "You have these tools. Use them rather than relying on memory, and never mention "
-            "them or any CRM to the caller.\n"
-            + _bulleted(TOOL_BRIEFS[name] for name in tools)
-        )
+    if negotiates(negotiation):
+        sections.append(_price_section(negotiation or {}))
+
+    briefs = [TOOL_BRIEFS[name] for name in tools] + [CALL_TOOL_BRIEFS[n] for n in extra_tools]
+    if can_transfer:
+        briefs.append("transferCall -- put them through to a colleague, if they ask for a person.")
+    sections.append(
+        "What you can do\n"
+        "You have these tools. Use them rather than relying on memory, and never mention "
+        "them or any CRM to the caller.\n" + _bulleted(briefs)
+    )
     if "get_lead_context" in tools and fields:
         sections.append(
             "What you may be told about them\n"
@@ -351,6 +459,7 @@ def preview_steps(
     organization_name: str,
     disclosure_script: str,
     data_access: dict[str, Any] | None = None,
+    negotiation: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """A plain-English walkthrough of the call this script produces, for the UI to show next to
     the builder. Built here, from the same input as the prompt, so the preview cannot drift from
@@ -392,6 +501,16 @@ def preview_steps(
             {
                 "label": "Looks up",
                 "detail": "Your uploaded documents, for any question about pricing or packages",
+                "kind": "does",
+            }
+        )
+
+    if negotiates(negotiation):
+        steps.append(
+            {
+                "label": "Negotiates",
+                "detail": "Starts at your list price, comes down in small steps for something in "
+                "return, and never below your lowest price. Further than that, a colleague decides",
                 "kind": "does",
             }
         )

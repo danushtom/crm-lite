@@ -19,7 +19,11 @@ export function useHasFeature(feature: PlanFeature): boolean {
   return data ? data.features.includes(feature) : true;
 }
 
+/** 1234 cents -> "$12.34" */
+export const dollars = (cents: number) =>
+  (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+
 export const FEATURE_LABELS: Record<PlanFeature, string> = {
   ai: "AI assistant, call notes, proposal drafting, deal health & research",
-  voice_agents: "AI voice agents with a document knowledge base",
+  voice_agents: "AI agents that answer and make calls",
 };

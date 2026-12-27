@@ -1,6 +1,6 @@
 "use client";
 
-import type { ScriptPreview, VoiceAgentDataAccess, VoiceScript } from "@dracara/types";
+import type { NegotiationRules, ScriptPreview, VoiceAgentDataAccess, VoiceScript } from "@dracara/types";
 import { Badge, Skeleton, cn } from "@dracara/ui";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Database, MessageSquare, ShieldCheck, Sparkles } from "lucide-react";
@@ -46,15 +46,17 @@ export function ScriptPreviewPanel({
   roleTitle,
   script,
   dataAccess,
+  negotiation,
 }: {
   name: string;
   personaName: string;
   roleTitle: string;
   script: VoiceScript;
   dataAccess: VoiceAgentDataAccess;
+  negotiation: NegotiationRules;
 }) {
   const draft = useDebounced(
-    JSON.stringify({ name, persona_name: personaName, role_title: roleTitle, script, data_access: dataAccess }),
+    JSON.stringify({ name, persona_name: personaName, role_title: roleTitle, script, data_access: dataAccess, negotiation }),
     500
   );
   const [showPrompt, setShowPrompt] = useState(false);

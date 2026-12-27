@@ -70,6 +70,10 @@ def compile_system_prompt(
     persona_name: str | None,
     role_title: str | None,
     organization_name: str,
+    negotiation: dict[str, Any] | None = None,
+    call_facts: list[str] | None = None,
+    inbound: bool = False,
+    can_transfer: bool = False,
 ) -> str:
     resolved_name, resolved_role = resolve_persona(
         name=name, persona_name=persona_name, role_title=role_title
@@ -80,6 +84,17 @@ def compile_system_prompt(
         role_title=resolved_role,
         organization_name=organization_name,
         data_access=data_access,
+        negotiation=negotiation,
+        call_facts=call_facts,
+        inbound=inbound,
+        can_transfer=can_transfer,
+    )
+
+
+def tools_of(agent: dict[str, Any], *, inbound: bool = False) -> list[str]:
+    """Every tool this agent may use on a call: the chosen ones and those that come with it."""
+    return voice_script.enabled_tools(agent.get("data_access")) + voice_script.call_tools(
+        negotiation=agent.get("negotiation"), inbound=inbound
     )
 
 
@@ -91,6 +106,7 @@ def build_preview(
     persona_name: str | None,
     role_title: str | None,
     organization_name: str,
+    negotiation: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, str]], str, str]:
     """(walkthrough, compiled prompt, disclosure) for a script -- saved or still being edited.
 
@@ -107,6 +123,7 @@ def build_preview(
         role_title=resolved_role,
         organization_name=organization_name,
         data_access=data_access,
+        negotiation=negotiation,
     )
     steps = voice_script.preview_steps(
         script,
@@ -114,5 +131,6 @@ def build_preview(
         organization_name=organization_name,
         disclosure_script=disclosure,
         data_access=data_access,
+        negotiation=negotiation,
     )
     return steps, prompt, disclosure

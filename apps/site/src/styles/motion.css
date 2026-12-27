@@ -1,0 +1,100 @@
+/* Everything that moves: changing the page, pointing at something, opening something, scrolling.
+   The same file is in the websites of all Dracara apps. People who asked their device for less
+   motion get none of it, and a browser that doesn't know a part simply shows the end state. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  :root { interpolate-size: allow-keywords; }
+
+  /* ---- From page to page: the bar at the top stays, the page glides ---- */
+  @view-transition { navigation: auto; }
+  :root:active-view-transition-type(on) { --from: 32px; }
+  :root:active-view-transition-type(back) { --from: -32px; }
+  ::view-transition-group(*) { animation-duration: 0.42s; animation-timing-function: var(--glide); }
+  ::view-transition-old(root) { animation: page-out 0.11s ease-in both; }
+  ::view-transition-new(root) { animation: page-in 0.42s var(--glide) 0.09s both; }
+  @keyframes page-out { to { opacity: 0; transform: translateX(calc(var(--from, 0px) * -0.5)); } }
+  @keyframes page-in { from { opacity: 0; transform: translate(var(--from, 0px), var(--rise, 0px)); } }
+  :root:active-view-transition:not(:active-view-transition-type(on, back)) { --rise: 16px; }
+
+  .top { view-transition-name: top; }
+  ::view-transition-old(top) { display: none; }
+  ::view-transition-new(top) { animation: none; }
+  @media (min-width: 961px) {
+    .glow { view-transition-name: glow; }
+    .top nav a:nth-of-type(1) { view-transition-name: nav-1; }
+    .top nav a:nth-of-type(2) { view-transition-name: nav-2; }
+    .top nav a:nth-of-type(3) { view-transition-name: nav-3; }
+    .top nav a:nth-of-type(4) { view-transition-name: nav-4; }
+    .top nav a:nth-of-type(5) { view-transition-name: nav-5; }
+  }
+  /* A picture or a title that both pages show travels from one place to the other. */
+  ::view-transition-group(twin) { animation-duration: 0.5s; }
+  ::view-transition-old(twin), ::view-transition-new(twin) { width: 100%; height: 100%; object-fit: cover; object-position: 0 0; border-radius: 12px; }
+
+  /* The first words of the new page follow one after the other. */
+  :root:active-view-transition :is(.page-head, .open .words) > * { animation: follow 0.4s var(--glide) backwards; }
+  :root:active-view-transition :is(.page-head, .open .words) > :nth-child(2) { animation-delay: 0.05s; }
+  :root:active-view-transition :is(.page-head, .open .words) > :nth-child(n + 3) { animation-delay: 0.09s; }
+  @keyframes follow { from { opacity: 0; translate: 0 18px; } }
+
+  /* ---- The bar at the top ---- */
+  .glow { transition: translate 0.36s var(--glide), width 0.36s var(--glide), opacity 0.2s; }
+  .top nav a { transition: color 0.2s; }
+  .logo img { transition: transform 0.45s var(--glide); }
+  .logo:hover img { transform: rotate(-8deg) scale(1.1); }
+  .sign-in { background: linear-gradient(currentcolor, currentcolor) 0 100% / 0 1.5px no-repeat; transition: background-size 0.3s var(--glide); }
+  .sign-in:hover { background-size: 100% 1.5px; }
+  @supports (animation-timeline: scroll()) {
+    .top { animation: lifted linear both; animation-timeline: scroll(root); animation-range: 0 140px; }
+    @keyframes lifted { from { box-shadow: 0 12px 30px -24px transparent; } to { box-shadow: 0 12px 30px -20px color-mix(in srgb, var(--ink) 45%, transparent); } }
+  }
+
+  /* ---- Pointing and pressing ---- */
+  .button { transition: background 0.2s, border-color 0.2s, transform 0.2s var(--glide), translate 0.3s var(--glide), box-shadow 0.3s; }
+  .button:not(:disabled):hover { translate: 0 -2px; box-shadow: 0 12px 20px -14px color-mix(in srgb, var(--ink) 70%, transparent); }
+  .button:not(:disabled):active { translate: 0 0; box-shadow: none; }
+  .button:disabled { animation: waiting 1.1s ease-in-out infinite alternate; }
+  @keyframes waiting { to { opacity: 0.85; } }
+  .ways a::after { transition: translate 0.35s var(--glide); }
+  .ways a:hover::after { translate: 6px 0; }
+  .ways h3, .posts h2 { transition: color 0.2s, translate 0.35s var(--glide); }
+  .posts a:hover h2 { translate: 6px 0; }
+  .maps nav a { transition: color 0.2s, translate 0.3s var(--glide); }
+  .maps nav a:hover { translate: 4px 0; }
+  input, select, textarea { transition: border-color 0.2s, box-shadow 0.2s, outline-color 0.2s; }
+  .error:not([hidden]) { animation: no 0.35s ease-out; }
+  @keyframes no { 25% { translate: -5px 0; } 60% { translate: 4px 0; } }
+
+  /* ---- Opening and closing ---- */
+  .faq summary { transition: color 0.2s, padding 0.35s var(--glide); }
+  .faq summary:hover { padding-left: 6px; }
+  .faq details::details-content { height: 0; opacity: 0; overflow: clip; transition: height 0.38s var(--glide), opacity 0.25s, content-visibility 0.38s allow-discrete; }
+  .faq details[open]::details-content { height: auto; opacity: 1; }
+  .consent:not([hidden]) { animation: follow 0.45s var(--glide) backwards; }
+  @media (max-width: 960px) {
+    .top nav { opacity: 0; translate: 0 -10px; transition: opacity 0.22s, translate 0.32s var(--glide), display 0.32s allow-discrete; }
+    .menu-open .top nav { opacity: 1; translate: 0 0; }
+    @starting-style { .menu-open .top nav { opacity: 0; translate: 0 -10px; } }
+    .menu-open .top nav a { animation: follow 0.35s var(--glide) backwards; }
+    .menu-open .top nav a:nth-of-type(2) { animation-delay: 0.03s; }
+    .menu-open .top nav a:nth-of-type(3) { animation-delay: 0.06s; }
+    .menu-open .top nav a:nth-of-type(4) { animation-delay: 0.09s; }
+    .menu-open .top nav a:nth-of-type(n + 5) { animation-delay: 0.12s; }
+  }
+
+  /* ---- Scrolling: things rise into place as they come into view ---- */
+  @supports (animation-timeline: view()) {
+    :is(.section-head, .facts > *, .ways > *, .posts > *, .pair > *, .plans, .faq > h2, .faq details, .prose > :is(h2, table, pre)) {
+      animation: into-view linear both; animation-timeline: view(); animation-range: entry 0px entry 200px;
+    }
+    @keyframes into-view { from { opacity: 0; translate: 0 30px; } }
+  }
+}
+
+/* The highlight behind the menu entry that is open or pointed at. */
+.top nav { position: relative; }
+.top nav a { position: relative; }
+.glow { display: none; }
+@media (min-width: 961px) {
+  .glow { display: block; position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 999px; background: var(--foam); opacity: 0; }
+  .has-glow a:hover { background: none; }
+}

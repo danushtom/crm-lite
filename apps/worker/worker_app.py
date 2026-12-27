@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 from datetime import date, datetime, timedelta, timezone
 
 import httpx
@@ -43,9 +44,15 @@ app.conf.beat_schedule = {
     "post-meeting-prompt": {"task": "worker_app.post_meeting_prompt", "schedule": crontab(minute="*/5")},
     "overdue-escalation": {"task": "worker_app.overdue_escalation", "schedule": crontab(minute=0, hour=9)},
     "daily-brief": {"task": "worker_app.daily_brief", "schedule": crontab(minute=0, hour=8)},
-    "stale-call-reconciliation": {
-        "task": "worker_app.stale_call_reconciliation",
-        "schedule": crontab(minute="*/10"),
+    # Not kept if the worker is busy: the next minute asks again.
+    "call-queue": {
+        "task": "worker_app.call_queue",
+        "schedule": crontab(),
+        "options": {"expires": 55},
+    },
+    "report-call-usage": {
+        "task": "worker_app.report_call_usage",
+        "schedule": crontab(minute="*/5"),
     },
     # AI jobs. Call notes are near-real-time (a rep opening the call log right after a call
     # should find them); deal health runs nightly and reaches owners through per-tenant
@@ -246,6 +253,57 @@ def score_recalculate() -> str:
     return f"scores:{updated}"
 
 
+#: Only plain addresses go into a filter; anything else in an invitation is left out.
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def _lead_of_event(sb: SupabaseAdmin, user: dict, event: dict) -> str | None:
+    """The deal an appointment belongs to: the user's own lead with somebody who is invited.
+
+    Only their own leads, because a meeting on a lead can be read by whoever sees the lead. An
+    appointment with nobody we know stays private to the user."""
+    invited = {
+        str(a.get("email") or "").lower()
+        for a in (event.get("attendees") or [])[:50]
+        if not a.get("self")
+    }
+    invited = {e for e in invited if _EMAIL.fullmatch(e)} - {str(user.get("email") or "").lower()}
+    if not invited:
+        return None
+    scope = {"organization_id": f"eq.{user['organization_id']}", "deleted_at": "is.null"}
+    # An underscore stands for any character here, so what comes back is compared once more.
+    contacts = sb.request(
+        "GET",
+        "/contacts",
+        params={
+            "select": "id,company_id,email",
+            "or": f"({','.join(f'email.ilike.{e}' for e in sorted(invited))})",
+            "limit": "100",
+            **scope,
+        },
+    ) or []
+    contacts = [c for c in contacts if str(c.get("email") or "").lower() in invited]
+    if not contacts:
+        return None
+    clauses = [f"primary_contact_id.in.({','.join(str(c['id']) for c in contacts)})"]
+    companies = sorted({str(c["company_id"]) for c in contacts if c.get("company_id")})
+    if companies:
+        clauses.append(f"company_id.in.({','.join(companies)})")
+    leads = sb.request(
+        "GET",
+        "/leads",
+        params={
+            "select": "id",
+            "owner_id": f"eq.{user['id']}",
+            "or": f"({','.join(clauses)})",
+            "order": "updated_at.desc,id.desc",
+            "limit": "1",
+            **scope,
+        },
+    ) or []
+    return str(leads[0]["id"]) if leads else None
+
+
 @app.task(name="worker_app.calendar_sync")
 def calendar_sync() -> str:
     if not ENV.google_client_id or not ENV.google_client_secret:
@@ -259,7 +317,10 @@ def calendar_sync() -> str:
     users = sb.request(
         "GET",
         "/users",
-        params={"select": "id,google_refresh_token,google_access_token", "google_refresh_token": "not.is.null"},
+        params={
+            "select": "id,organization_id,email,google_refresh_token,google_access_token",
+            "google_refresh_token": "not.is.null",
+        },
     )
     if not users:
         return "sync:0"
@@ -292,7 +353,7 @@ def calendar_sync() -> str:
             title = (item.get("summary") or "Calendar event")[:500]
             payload = {
                 "owner_id": uid,
-                "lead_id": None,
+                "lead_id": _lead_of_event(sb, u, item),
                 "title": title,
                 "scheduled_at": scheduled_at,
                 "google_event_id": eid,
@@ -435,7 +496,7 @@ def _brief_html(*, name: str, org_name: str, due_today: int, overdue: int, new_l
         f"<table>{rows}</table>"
         f"<p><a href='{html.escape(link)}'>Open your dashboard</a></p>"
         "<p style='color:#6b7280;font-size:12px'>You receive this because you are an admin of "
-        "this workspace in Dracara Growth OS. "
+        "this workspace in CRM Lite. "
         f"<a href='{html.escape(settings_link)}'>Turn it off in your settings</a>.</p>"
     )
 
@@ -517,7 +578,7 @@ def daily_brief() -> str:
                 json={
                     "from": ENV.email_from,
                     "to": [admin["email"]],
-                    "subject": f"Your Dracara brief for {today.strftime('%d %b')}",
+                    "subject": f"Your CRM Lite brief for {today.strftime('%d %b')}",
                     "html": _brief_html(
                         name=admin.get("full_name") or "there",
                         org_name=org_names.get(org_id, "your workspace"),
@@ -535,35 +596,19 @@ def daily_brief() -> str:
     return f"sent:{sent}"
 
 
-@app.task(name="worker_app.stale_call_reconciliation")
-def stale_call_reconciliation() -> str:
-    """Safety net for a lost webhook: an AI call that never received a terminal status update
-    from the voice platform would otherwise stay 'in_progress' forever. A real call lasts
-    minutes, not an hour, so a one-hour timeout is generous rather than a live platform status
-    check -- simpler, and avoids duplicating the API's voice_platform adapter into the worker.
-    """
-    sb = _sb()
-    cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-    stale = sb.request(
-        "GET",
-        "/calls",
-        params={
-            "select": "id",
-            "status": "in.(queued,ringing,in_progress)",
-            "created_at": f"lt.{cutoff}",
-            "limit": "500",
-        },
-    )
-    rows = stale or []
-    for row in rows:
-        sb.request(
-            "PATCH",
-            "/calls",
-            params={"id": f"eq.{row['id']}"},
-            json_body={"status": "failed", "outcome": "reconciled: no terminal status received"},
-            prefer="return=minimal",
-        )
-    return f"reconciled:{len(rows)}"
+@app.task(name="worker_app.call_queue")
+def call_queue() -> str:
+    """Has the API ring whoever is waiting for a call, and end calls that got lost."""
+    from call_jobs import run_call_queue
+
+    return run_call_queue()
+
+
+@app.task(name="worker_app.report_call_usage")
+def report_call_usage() -> str:
+    from call_jobs import run_report_usage
+
+    return run_report_usage(_sb())
 
 
 # ---------------------------------------------------------------------------
@@ -742,7 +787,7 @@ def calendar_push() -> str:
                     calendarId="primary",
                     body={
                         "summary": meeting.get("title") or "Meeting",
-                        "description": "Created in Dracara Growth OS.",
+                        "description": "Created in CRM Lite.",
                         "start": {"dateTime": start.isoformat()},
                         "end": {"dateTime": end.isoformat()},
                     },

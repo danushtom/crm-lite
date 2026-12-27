@@ -14,7 +14,7 @@ We are responsible for the accounts of the people who use the service. The conta
 | Your role, time zone, picture, and what you do in the workspace, with the time | The service itself, and so that your colleagues see who did what | Our contract with you, or on behalf of your company |
 | Who changed which record, with its content before and after | Undoing mistakes, and showing who had access | Legitimate interest in security |
 | The version of the terms you agreed to, and when | Being able to show that you did | Legal obligation and legitimate interest |
-| Plan, number of people and payment status. We never see card numbers | Charging for the service | Our contract with you, and tax law |
+| Plan, number of people, minutes of AI calls and payment status. We never see card numbers | Charging for the service | Our contract with you, and tax law |
 | Your IP address, for a short time | Stopping people who guess passwords or overload the service | Legitimate interest in security |
 {{?google}}| Access to your Google Calendar, if you connect it, and your appointments of the next 14 days | Showing meetings in the service, and adding those booked there | Your consent, which you can take back in the settings |
 {{?sentry}}| Technical details of errors, without what you typed | Finding and fixing faults | Legitimate interest in a service that works |
@@ -29,7 +29,7 @@ You need to give your name, email address and a password to have an account. Eve
 
 {{?ai}}If a workspace uses AI features, the texts they need, such as notes, the record of a deal or the transcript of a call, are sent to OpenAI to be processed. Under its terms for business customers they are not used to train its models.
 {{?research}}For research on a company, only its name and website are sent to the search service Exa.
-If a workspace uses AI phone agents, the agent says at the start of every call that it is an AI and that the call may be recorded. The phone number, what is said, the recording and a written version of it are processed for the company that has the call made. If you were called and do not want that again, say so during the call, or tell the company or us.
+If a workspace uses AI phone agents, the agent says at the start of every call that it is an AI and that the call may be recorded. The phone number, what is said, the recording and a written version of it are processed for the company that has the call made. If the caller's number is known to that company, the agent is told who it probably is, and a caller who is not known yet is noted as a new contact. If you were called and do not want that again, say so during the call, or tell the company or us.
 
 ## Cookies
 

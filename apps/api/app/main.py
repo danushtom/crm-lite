@@ -148,7 +148,8 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origins_list or ["http://localhost:3000"],
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "If-Match"],
+        # X-Capture-Key: forms on a website of the operator send leads straight from the browser.
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "If-Match", "X-Capture-Key"],
         expose_headers=[
             "X-Request-ID",
             "X-API-Version",

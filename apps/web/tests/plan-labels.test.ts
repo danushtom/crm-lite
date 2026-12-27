@@ -14,12 +14,17 @@ const base: BillingOverview = {
   seats: null,
   seat_limit: 5,
   seats_used: 2,
+  ai_seats: null,
+  ai_seat_limit: 5,
+  ai_seats_used: 0,
+  has_ai_seat: true,
+  calls: null,
   has_subscription: false,
   can_manage: true,
   configured: true,
   plans: [
-    { id: "starter", name: "Starter", price_per_seat_usd: 19, features: [], description: "", available: true },
-    { id: "growth", name: "Growth", price_per_seat_usd: 49, features: ["ai"], description: "", available: true },
+    { id: "starter", name: "Starter", price_per_seat_usd: 9, ai_seat_usd: 0, features: [], description: "", available: true },
+    { id: "growth", name: "Growth", price_per_seat_usd: 9, ai_seat_usd: 20, features: ["ai"], description: "", available: true },
   ],
 };
 

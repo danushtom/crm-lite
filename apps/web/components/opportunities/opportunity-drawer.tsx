@@ -29,6 +29,8 @@ const EMPTY = {
   deal_probability: "50",
   timeline_weeks: "",
   tech_stack: "",
+  score_override: "",
+  score_override_reason: "",
 };
 
 type Form = typeof EMPTY;
@@ -43,6 +45,8 @@ function toForm(o: OpportunityRow): Form {
     deal_probability: String(o.deal_probability ?? 50),
     timeline_weeks: o.timeline_weeks == null ? "" : String(o.timeline_weeks),
     tech_stack: o.tech_stack ?? "",
+    score_override: o.score_override == null ? "" : String(o.score_override),
+    score_override_reason: o.score_override_reason ?? "",
   };
 }
 
@@ -98,17 +102,29 @@ export function OpportunityDrawer({
       ? "Must be between 0 and 100."
       : null;
 
+  const score = Number(form.score_override);
+  const scoreError =
+    form.score_override !== "" && (!Number.isInteger(score) || score < 0 || score > 100) ? "A whole number from 0 to 100." : null;
+  const reasonMissing = form.score_override !== "" && !form.score_override_reason.trim();
+
   const save = useApiMutation({
     errorTitle: editing ? "Could not save opportunity" : "Could not open opportunity",
     mutationFn: () => {
-      const fields = ({ status, ...values }: Form) => ({
+      const fields = ({ status, score_override, score_override_reason, ...values }: Form) => ({
         ...values,
         title: values.title.trim(),
         quoted_value: values.quoted_value ? Number(values.quoted_value) : "",
         deal_probability: values.deal_probability ? Number(values.deal_probability) : "",
         timeline_weeks: values.timeline_weeks ? Number(values.timeline_weeks) : "",
         // A new one is always active.
-        ...(editing ? { status } : {}),
+        ...(editing
+          ? {
+              status,
+              score_override: score_override === "" ? "" : Number(score_override),
+              // Without a score of your own there is nothing to explain.
+              score_override_reason: score_override === "" ? "" : score_override_reason.trim(),
+            }
+          : {}),
       });
 
       if (!editing) {
@@ -168,7 +184,7 @@ export function OpportunityDrawer({
       }
       submitLabel={editing ? "Save changes" : "Open opportunity"}
       pendingLabel={editing ? "Saving…" : "Opening…"}
-      canSubmit={Boolean(form.title.trim() && form.deal_probability) && !probabilityError && (!editing || Boolean(opportunity))}
+      canSubmit={Boolean(form.title.trim() && form.deal_probability) && !probabilityError && !scoreError && !reasonMissing && (!editing || Boolean(opportunity))}
       isPending={save.isPending || remove.isPending}
       onSubmit={() => save.mutate()}
       destructiveAction={
@@ -262,6 +278,35 @@ export function OpportunityDrawer({
         value={form.tech_stack}
         onChange={(v) => set("tech_stack", v)}
       />
+
+      {editing ? (
+        <div className="grid grid-cols-3 gap-4">
+          <TextField
+            id="opp-score"
+            label="Your own score"
+            type="number"
+            min={0}
+            max={100}
+            inputMode="numeric"
+            placeholder="Calculated"
+            value={form.score_override}
+            onChange={(v) => set("score_override", v)}
+            error={scoreError}
+            hint="Leave empty to have it calculated."
+          />
+          <div className="col-span-2">
+            <TextField
+              id="opp-score-reason"
+              label="Why"
+              placeholder="Their CEO called me himself"
+              value={form.score_override_reason}
+              onChange={(v) => set("score_override_reason", v)}
+              required={form.score_override !== ""}
+              hint={reasonMissing ? "Say why, so that others understand it." : "Shown with the score."}
+            />
+          </div>
+        </div>
+      ) : null}
     </EntityDrawer>
   );
 }

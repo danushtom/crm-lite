@@ -12,7 +12,7 @@ import pytest
 
 from dracara_ai import voice_script
 
-from app.services import voice_tools
+from app.services import voice_platform, voice_tools
 from tests.conftest import FakeDb, FakeResult
 
 ORG_ID = "org-1"
@@ -131,7 +131,7 @@ async def test_update_deal_stage_rejects_an_opportunity_from_another_org(fake_db
     result = await voice_tools.dispatch(
         "update_deal_stage",
         ORG_ID,
-        {"opportunity_id": "opp-1", "stage": "won"},
+        {"lead_id": "lead-1", "stage": "won"},
         fake_db,
         voice_agent_id=AGENT_ID,
     )
@@ -416,4 +416,5 @@ async def test_lead_context_says_so_when_no_crm_data_is_shared_at_all(fake_db: F
 def test_only_the_safety_tools_are_beyond_an_organizations_control():
     """If this list grows, an organization has lost a choice it used to have -- so it is pinned."""
     assert set(voice_script.ALWAYS_ON_TOOLS) == {"check_consent", "log_call_outcome"}
-    assert set(voice_script.TOOL_BRIEFS) == set(voice_tools.TOOLS)
+    assert set(voice_script.TOOL_BRIEFS) | set(voice_script.CALL_TOOL_BRIEFS) == set(voice_tools.TOOLS)
+    assert set(voice_platform.TOOLS_BY_NAME) == set(voice_tools.TOOLS)

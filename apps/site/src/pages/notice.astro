@@ -1,0 +1,28 @@
+---
+import Page from "../layouts/Page.astro";
+import { app, company, gtm, lead, legal, newsletter, plausible } from "../settings";
+---
+<Page>
+  <header class="wrap page-head"><h1>Legal notice and privacy</h1><p class="lead-text">About this website. {app && <>The application has its own <a href={legal("terms")}>terms</a> and <a href={legal("privacy")}>privacy policy</a>.</>}</p></header>
+  <div class="wrap" style="padding-bottom: 96px"><div class="prose">
+    <h2>Who runs this website</h2>
+    <p><a href={company.site}>{company.name}</a><br />{company.address && <>{company.address}<br /></>}{company.city}<br /><a href={`mailto:${company.email}`}>{company.email}</a></p>
+
+    <h2>When you visit</h2>
+    <p>The server that delivers these pages sees your IP address, the page you ask for and the kind of browser you use, as every web server does. That is needed to send you the page and to fend off attacks.</p>
+    {plausible.domain && <p>We count visits with Plausible, which sets no cookies and doesn't recognise people. We see which pages are read, from which websites and countries visitors come, and which buttons they press.</p>}
+
+    <h2 id="messages">When you write to us</h2>
+    {lead.url && <p>The contact form sends us what you type, the page you sent it from, the page you came from and, if you followed one of our ads or links, its name. It goes into our customer database, where we keep it to answer you and to know what we talked about. Our reason in terms of the law is that you asked us to get in touch, and our interest in knowing which ads work.</p>}
+    <p>We don't pass it on and don't put you on a mailing list. Tell us when we should delete it.</p>
+    {newsletter && <p>If you sign up for news by email, your address goes to the service that sends them. Every email has a link to stop.</p>}
+
+    <h2 id="cookies">Cookies</h2>
+    {gtm
+      ? <p>None, unless you agree. If you do, Google and other companies whose ads we use can recognise your browser and tell us which ad brought you here. They may also use it for their own purposes, and process it in the USA. You can change your mind with "Cookies" at the bottom of each page. Your answer is kept in your browser.</p>
+      : <p>This website sets none.</p>}
+
+    <h2>What you can ask of us</h2>
+    <p>You can ask what we know about you, have it corrected or deleted, object to its use and take back an agreement. Write to the address above. You can also complain to the authority for data protection where you live.</p>
+  </div></div>
+</Page>

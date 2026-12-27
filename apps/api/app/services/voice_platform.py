@@ -20,8 +20,12 @@ import httpx
 from app.core.config import settings
 from app.core.errors import NotConfiguredError, UpstreamError
 from app.db.supabase import get_http_client
+from app.domain.enums import LeadStage
 
 logger = logging.getLogger(__name__)
+
+#: For agents whose script sets no length.
+DEFAULT_MAX_MINUTES = 15
 
 
 def _require_configured() -> None:
@@ -43,9 +47,9 @@ def _headers() -> dict[str, str]:
 #: unless someone wired it up by hand in the vendor dashboard. Declaring them here keeps the two
 #: halves of the bridge in one repository.
 #:
-#: `call_id` is deliberately absent from every schema. The webhook injects it from the resolved
-#: call row (`arguments.setdefault("call_id", call_id)`), and a model-supplied value would be an
-#: attacker-controllable pointer into another organization's data.
+#: `call_id`, `lead_id` and `contact_id` are deliberately absent from every schema. The webhook puts
+#: in the ones of the call it resolved. The model does not know them, and one that it made up (or
+#: was talked into) would be a pointer into someone else's data.
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -54,8 +58,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "description": "Check whether a contact has consented to AI calls before continuing.",
             "parameters": {
                 "type": "object",
-                "properties": {"contact_id": {"type": "string"}},
-                "required": ["contact_id"],
+                "properties": {},
             },
         },
     },
@@ -66,8 +69,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "description": "Fetch what the CRM knows about this lead: notes, follow-up date, tags.",
             "parameters": {
                 "type": "object",
-                "properties": {"lead_id": {"type": "string"}},
-                "required": ["lead_id"],
+                "properties": {},
             },
         },
     },
@@ -121,10 +123,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "opportunity_id": {"type": "string"},
-                    "stage": {"type": "string"},
+                    "stage": {"type": "string", "enum": [stage.value for stage in LeadStage]},
                 },
-                "required": ["opportunity_id", "stage"],
+                "required": ["stage"],
             },
         },
     },
@@ -139,7 +140,6 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "lead_id": {"type": "string"},
                     "title": {"type": "string"},
                     "scheduled_at": {
                         "type": "string",
@@ -148,6 +148,85 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "duration_minutes": {"type": "integer"},
                 },
                 "required": ["scheduled_at"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_offer",
+            "description": (
+                "What to answer when they name a price or ask for a discount. Always use this; "
+                "never decide on a price yourself."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "item": {
+                        "type": "string",
+                        "description": "What the price is for, as named in your price list, or 'the proposal'",
+                    },
+                    "their_offer": {
+                        "type": "number",
+                        "description": "The figure they named. Leave out if they only asked for less.",
+                    },
+                    "in_return": {
+                        "type": "string",
+                        "description": "What they offered in return, if anything, such as paying half up front",
+                    },
+                },
+                "required": ["item"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "agree_price",
+            "description": "Record a price they have clearly said yes to, after reading it back to them.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "item": {"type": "string"},
+                    "price": {"type": "number"},
+                    "terms": {"type": "string", "description": "What was agreed besides the price"},
+                },
+                "required": ["item", "price"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_caller",
+            "description": "Write down who is calling and what they need.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "full_name": {"type": "string"},
+                    "company_name": {"type": "string"},
+                    "email": {"type": "string"},
+                    "need": {"type": "string", "description": "What they called about, in a sentence"},
+                },
+                "required": ["full_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "request_callback",
+            "description": "Ask a colleague to call this person back.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reason": {"type": "string"},
+                    "when": {
+                        "type": "string",
+                        "description": "ISO 8601 timestamp including the timezone offset, if they named a time",
+                    },
+                },
+                "required": ["reason"],
             },
         },
     },
@@ -209,91 +288,102 @@ async def _request(method: str, path: str, json_body: dict[str, Any] | None = No
     return response.json() if response.content else {}
 
 
-async def create_assistant(
+def assistant_body(
     *,
     name: str,
     system_prompt: str,
     disclosure_script: str,
     voice_id: str | None,
-    enabled_tools: list[str] | None = None,
-) -> str:
-    """Create the remote assistant. `disclosure_script` binds to the platform's own greeting
-    field -- never the system prompt -- so it plays first on every call regardless of what the
-    admin writes. Returns the platform's assistant id."""
+    tools: list[str] | None = None,
+    handoff_number: str | None = None,
+    max_minutes: int | None = None,
+    metadata: dict[str, Any] | None = None,
+    outbound: bool = False,
+) -> dict[str, Any]:
+    """Everything the platform needs to know about an agent, for one call or in general.
+
+    ``disclosure_script`` binds to the platform's own greeting field -- never the system prompt --
+    so it plays first on every call regardless of what the admin writes."""
+    declared = _tools_for(tools)
+    # Without this the model says goodbye and then both sides wait, at our expense.
+    declared = [*declared, {"type": "endCall"}]
+    if handoff_number:
+        declared.append(
+            {
+                "type": "transferCall",
+                "destinations": [
+                    {
+                        "type": "number",
+                        "number": handoff_number,
+                        "message": "One moment, I'll put you through to a colleague.",
+                        "description": "A colleague. When they ask for a person, or are upset.",
+                    }
+                ],
+            }
+        )
     body: dict[str, Any] = {
-        "name": name,
+        "name": name[:40],
         "firstMessage": disclosure_script,
         "firstMessageMode": "assistant-speaks-first",
         "model": {
             "provider": "openai",
-            "model": "gpt-4o",
+            "model": settings.voice_model,
             "messages": [{"role": "system", "content": system_prompt}],
-            "tools": _tools_for(enabled_tools),
+            "tools": declared,
         },
+        # Re-sent on every update: an assistant that loses its server config stops calling us
+        # back, and the symptom (calls that never update) looks nothing like the cause.
         "server": _server_config(),
+        "serverMessages": ["status-update", "tool-calls", "end-of-call-report"],
+        # A minute of grace, so that an agent told to be done in ten is not cut off in goodbye.
+        "maxDurationSeconds": ((max_minutes or DEFAULT_MAX_MINUTES) + 1) * 60,
     }
     if voice_id:
         body["voice"] = {"provider": "11labs", "voiceId": voice_id}
-    result = await _request("POST", "/assistant", body)
+    if metadata:
+        body["metadata"] = metadata
+    if outbound:
+        # Hang up on a machine instead of talking to it. A message left there was never agreed to.
+        body["voicemailDetection"] = {"provider": "vapi"}
+    return body
+
+
+async def create_assistant(**agent: Any) -> str:
+    """Create the remote assistant from what :func:`assistant_body` takes. Returns its id."""
+    result = await _request("POST", "/assistant", assistant_body(**agent))
     assistant_id = result.get("id")
     if not assistant_id:
         raise UpstreamError("The voice platform did not return an assistant id")
     return str(assistant_id)
 
 
-async def update_assistant(
-    platform_assistant_id: str,
-    *,
-    name: str,
-    system_prompt: str,
-    disclosure_script: str,
-    voice_id: str | None,
-    enabled_tools: list[str] | None = None,
-) -> None:
-    body: dict[str, Any] = {
-        "name": name,
-        "firstMessage": disclosure_script,
-        "model": {
-            "provider": "openai",
-            "model": "gpt-4o",
-            "messages": [{"role": "system", "content": system_prompt}],
-            "tools": _tools_for(enabled_tools),
-        },
-        # Re-sent on every update: an assistant that loses its server config stops calling us
-        # back, and the symptom (calls that never update) looks nothing like the cause.
-        "server": _server_config(),
-    }
-    if voice_id:
-        body["voice"] = {"provider": "11labs", "voiceId": voice_id}
-    await _request("PATCH", f"/assistant/{platform_assistant_id}", body)
+async def update_assistant(platform_assistant_id: str, **agent: Any) -> None:
+    await _request("PATCH", f"/assistant/{platform_assistant_id}", assistant_body(**agent))
 
 
 async def place_outbound_call(
     *,
-    platform_assistant_id: str,
+    assistant: dict[str, Any],
     to_number: str,
     from_number: str,
-    metadata: dict[str, Any],
+    platform_number_id: str | None,
 ) -> str:
-    """Places the call via Twilio credentials passed inline (no persistent number import
-    required for outbound). Returns the platform's call id."""
-    _require_configured()
-    if not (settings.twilio_account_sid and settings.twilio_auth_token):
-        raise NotConfiguredError("TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN are not configured")
-
-    body = {
-        "assistantId": platform_assistant_id,
-        "customer": {"number": to_number},
-        "phoneNumber": {
+    """Rings ``to_number`` with an assistant made for this call. Returns the platform's call id."""
+    body: dict[str, Any] = {"assistant": assistant, "customer": {"number": to_number}}
+    if platform_number_id:
+        body["phoneNumberId"] = platform_number_id
+    else:
+        # A number from before numbers were connected: only with this server's own Twilio account.
+        _require_configured()
+        if not (settings.twilio_account_sid and settings.twilio_auth_token):
+            raise NotConfiguredError(
+                "This phone number is not connected yet. Connect it again under Agents, Phone numbers."
+            )
+        body["phoneNumber"] = {
             "twilioAccountSid": settings.twilio_account_sid,
             "twilioAuthToken": settings.twilio_auth_token,
             "twilioPhoneNumber": from_number,
-        },
-        # Not a top-level field on a call: Vapi reads metadata from the assistant or its
-        # overrides. Sent at the top level it is dropped, and every callback then arrives
-        # without the call_id the webhook resolves everything from.
-        "assistantOverrides": {"metadata": metadata},
-    }
+        }
     result = await _request("POST", "/call", body)
     call_id = result.get("id")
     if not call_id:
@@ -301,23 +391,31 @@ async def place_outbound_call(
     return str(call_id)
 
 
-async def import_phone_number(*, e164_number: str) -> str | None:
-    """Registers an existing Twilio number with the platform so inbound calls to it route to
-    an assistant. Returns the platform's phone-number resource id, or None if inbound routing
-    isn't configured (outbound-only numbers don't need this)."""
-    if not (settings.twilio_account_sid and settings.twilio_auth_token):
-        raise NotConfiguredError("TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN are not configured")
-    body = {
-        "provider": "twilio",
-        "number": e164_number,
-        "twilioAccountSid": settings.twilio_account_sid,
-        "twilioAuthToken": settings.twilio_auth_token,
-    }
-    result = await _request("POST", "/phone-number", body)
-    return str(result["id"]) if result.get("id") else None
+async def connect_number(*, e164_number: str, account_sid: str, auth_token: str) -> str:
+    """Hands a Twilio number to the platform, which then points it at itself.
+
+    No assistant is named, so the platform asks us at every incoming call who should answer
+    (``assistant-request``, see voice_webhooks). That is where limits, plan and agent are checked;
+    a fixed assistant would answer whatever we think of it. The credentials go to the platform and
+    are not kept here."""
+    result = await _request(
+        "POST",
+        "/phone-number",
+        {
+            "provider": "twilio",
+            "number": e164_number,
+            "twilioAccountSid": account_sid,
+            "twilioAuthToken": auth_token,
+            # The number may be in use for text messages elsewhere.
+            "smsEnabled": False,
+            "server": _server_config(),
+        },
+    )
+    if not result.get("id"):
+        raise UpstreamError("The voice platform did not accept this phone number")
+    return str(result["id"])
 
 
-async def get_call_status(provider_call_id: str) -> dict[str, Any]:
-    """Used by the worker's stale-call reconciliation job to check a call the webhook never
-    followed up on."""
+async def get_call(provider_call_id: str) -> dict[str, Any]:
+    """What became of a call whose end was never reported to us, see phone.catch_up()."""
     return await _request("GET", f"/call/{provider_call_id}")

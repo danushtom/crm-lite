@@ -1,0 +1,23 @@
+---
+import { render } from "astro:content";
+import Closing from "../../components/Closing.astro";
+import Page from "../../layouts/Page.astro";
+import { brand, company, day } from "../../settings";
+import { pictureOf, posts } from "../../pages";
+
+export const getStaticPaths = async () => (await posts()).map((entry) => ({ params: { id: entry.id }, props: { entry } }));
+const { entry } = Astro.props;
+const { Content } = await render(entry);
+const p = entry.data;
+const more = (await posts()).filter((o) => o.id !== entry.id).slice(0, 2);
+const minutes = Math.max(1, Math.round((entry.body ?? "").split(/\s+/).length / 220));
+const data = [{ "@type": "BlogPosting", headline: p.title, description: p.description, datePublished: p.date.toISOString(), dateModified: (p.updated ?? p.date).toISOString(), image: new URL(pictureOf(`/blog/${entry.id}`), Astro.site).href, author: { "@type": p.author ? "Person" : "Organization", name: p.author ?? company.name }, publisher: { "@id": new URL("/#company", Astro.site).href } }];
+---
+<Page title={p.title} description={p.description} data={data} article={{ date: p.date, updated: p.updated }}>
+  <article>
+    <header class="wrap page-head"><h1>{p.title}</h1><p class="note"><time datetime={p.date.toISOString()}>{day(p.date)}</time>, {minutes} {minutes === 1 ? "minute" : "minutes"} to read{p.author && `, by ${p.author}`}{p.updated && `. Updated on ${day(p.updated)}`}</p></header>
+    <div class="wrap"><div class="prose"><Content /></div></div>
+  </article>
+  <section class="band wrap"><div class="section-head"><h2>Read next</h2></div><div class="ways">{more.map((o) => <a href={`/blog/${o.id}`}><h3>{o.data.title}</h3><p>{o.data.description}</p></a>)}</div></section>
+  <Closing />
+</Page>
