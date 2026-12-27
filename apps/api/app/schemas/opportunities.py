@@ -141,6 +141,9 @@ class OpportunityWithLead(Opportunity):
     """Kanban board row: the pursuit plus the lead and company it belongs to."""
 
     leads: OpportunityLead | None = None
+    awaiting_answer: bool = Field(
+        default=False, description="A proposal was sent and nobody has accepted or declined it."
+    )
 
 
 class OpportunitySummary(APIModel):

@@ -26,7 +26,6 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10",
-    "recharts": "^2.15.0",
     "remark-gfm": "^4",
     "sonner": "^1.7.1",
     "tailwind-merge": "^2.6.0",

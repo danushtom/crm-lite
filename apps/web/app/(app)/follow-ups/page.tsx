@@ -14,26 +14,29 @@ import {
   enter,
   stagger,
 } from "@dracara/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { addDays, format, parseISO } from "date-fns";
 import { Check, CheckCheck, ChevronDown, Clock, Pencil } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Pop } from "@/components/shared/count";
+import { FilterChips } from "@/components/shared/filter-chips";
 import { PageSection } from "@/components/shared/page-section";
 import { EmptyState, ErrorState } from "@/components/shared/states";
 import { TaskDrawer } from "@/components/tasks/task-drawer";
 import { apiFetch } from "@/lib/api";
 import { humanizeEnum } from "@/lib/forms";
 import { changeNow, settleQuietly } from "@/lib/optimistic";
+import { FOLLOW_UPS, useFollowUps, type FollowUpQueues } from "@/lib/queries";
 import { snoozeUntil } from "@/lib/snooze";
 import { useApiMutation } from "@/lib/use-api-mutation";
+import { writeParams } from "@/lib/use-url-state";
 
-type QueueName = "overdue" | "today" | "upcoming";
-type FollowUpQueues = Record<QueueName, TaskRow[]>;
+type QueueName = keyof FollowUpQueues;
 
-const QUEUE = ["dashboard-followups"];
+const QUEUE = [...FOLLOW_UPS];
 const CHANGE = ["follow-up"];
 
 /** Renders an instant in the viewer's local zone, which is what the API intends. */
@@ -74,14 +77,19 @@ const without = (queues: FollowUpQueues, id: string): FollowUpQueues => ({
 export default function FollowUpsPage() {
   const qc = useQueryClient();
 
-  const { data, error, refetch } = useQuery({
-    queryKey: QUEUE,
-    queryFn: async () => {
-      const queues = await apiFetch<FollowUpQueues>("/dashboard/follow-ups");
-      // "Today" also holds what was completed or cancelled today. This page is for what is left.
-      return { ...queues, today: queues.today.filter((t) => t.status === "pending" || t.status === "snoozed") };
-    },
-  });
+  const { data: all, error, refetch } = useFollowUps();
+
+  // The dashboard leads to one queue (`?show=overdue`) or to one day of it (`?day=2026-12-30`).
+  const params = useSearchParams();
+  const only = SECTIONS.find((section) => section.key === params.get("show"));
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") ?? "") ? params.get("day") : null;
+  const ofDay = (tasks: TaskRow[]) => (day ? tasks.filter((t) => format(parseISO(t.due_at), "yyyy-MM-dd") === day) : tasks);
+  const data = all && { overdue: ofDay(all.overdue), today: ofDay(all.today), upcoming: ofDay(all.upcoming) };
+  const sections = SECTIONS.filter((section) => (!only || section === only) && (!day || !data || data[section.key].length > 0));
+  const chips = [
+    ...(only ? [{ key: "show", label: only.title, clear: () => writeParams({ show: null }, "push") }] : []),
+    ...(day ? [{ key: "day", label: `Due ${format(parseISO(day), "EEEE, d MMMM")}`, clear: () => writeParams({ day: null }, "push") }] : []),
+  ];
 
   const refresh = () => settleQuietly(qc, CHANGE, [QUEUE, ["dashboard"], ["tasks"]]);
 
@@ -134,13 +142,18 @@ export default function FollowUpsPage() {
       <p className="text-sm text-muted-foreground">
         The tasks you own, sorted by when they are due in your own time zone.
       </p>
+      <FilterChips chips={chips} onClear={() => writeParams({ show: null, day: null }, "push")} />
 
       {error && !data ? (
         <Card>
           <ErrorState error={error} what="your follow-ups" onRetry={() => void refetch()} />
         </Card>
+      ) : sections.length === 0 ? (
+        <Card>
+          <EmptyState icon={CheckCheck} title="Nothing is due on this day" />
+        </Card>
       ) : (
-        SECTIONS.map(({ key, title, description, tone, empty }) => (
+        sections.map(({ key, title, description, tone, empty }) => (
           <PageSection
             key={key}
             title={title}

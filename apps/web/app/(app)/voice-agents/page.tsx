@@ -9,18 +9,20 @@ import {
   CardTitle,
   Skeleton,
   cn,
-  
   enter,
 } from "@dracara/ui";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Phone, ShieldAlert, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch, apiPage } from "@/lib/api";
 import { CALL_STATUS_LABEL, CALL_STATUS_TONE } from "@/lib/calls";
-import { formatDateTime, formatDuration } from "@/lib/format";
+import { formatDate, formatDateTime, formatDuration } from "@/lib/format";
 import { useApiMutation } from "@/lib/use-api-mutation";
+import { writeParams } from "@/lib/use-url-state";
 import { DataTable, type Column } from "@/components/shared/data-table";
+import { FilterChips } from "@/components/shared/filter-chips";
 import { ListToolbar } from "@/components/shared/list-toolbar";
 import { PageSection } from "@/components/shared/page-section";
 import { ErrorState } from "@/components/shared/states";
@@ -184,8 +186,25 @@ const STATUS_FILTER_OPTIONS = [
 function CallLog({ agents }: { agents: VoiceAgent[] }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [agentFilter, setAgentFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+
+  // In the address, so that the charts of the dashboard can lead here.
+  const params = useSearchParams();
+  const agentFilter = params.get("agent") ?? "";
+  const statusFilter = params.get("status") ?? "";
+  const day = params.get("day") ?? "";
+  const days = params.get("days") ?? "";
+  const filter = (changes: Record<string, string | null>) => {
+    writeParams(changes, "replace");
+    setPage(1);
+  };
+  const chips = [
+    ...(day ? [{ key: "day", label: formatDate(day), clear: () => filter({ day: null }) }] : []),
+    ...(days && !day ? [{ key: "days", label: `Last ${days} days`, clear: () => filter({ days: null }) }] : []),
+  ];
+
+  // The history is below the agents. Whoever comes for certain calls should see them at once.
+  const top = useRef<HTMLDivElement>(null);
+  const cameForCalls = useRef(Boolean(agentFilter || statusFilter || day || days));
 
   const query = new URLSearchParams({
     limit: String(pageSize),
@@ -193,13 +212,24 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
   });
   if (agentFilter) query.set("voice_agent_id", agentFilter);
   if (statusFilter) query.set("status", statusFilter);
+  if (day) query.set("day", day);
+  else if (days) query.set("days", days);
 
   const { data, isLoading, isPlaceholderData, error, refetch } = useQuery({
-    queryKey: ["voice-agents", "calls", page, pageSize, agentFilter, statusFilter],
+    queryKey: ["voice-agents", "calls", page, pageSize, agentFilter, statusFilter, day, days],
     queryFn: () => apiPage<CallSummary>(`/voice-agents/calls?${query.toString()}`),
     // The page before stays until the next one is here.
     placeholderData: keepPreviousData,
   });
+
+  const here = Boolean(data);
+  useEffect(() => {
+    if (!here || !cameForCalls.current) return;
+    cameForCalls.current = false;
+    // A moment later the agents above have their full height as well.
+    const timer = setTimeout(() => top.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+    return () => clearTimeout(timer);
+  }, [here]);
 
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? "Another agent";
 
@@ -279,7 +309,7 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
 
   return (
     <PageSection title="Call history" description="Every call placed or received by an agent.">
-      <div className="space-y-2.5">
+      <div ref={top} className="scroll-mt-28 space-y-2.5">
         <ListToolbar
           left={
             <>
@@ -288,10 +318,7 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
                   id="call-filter-agent"
                   label="Agent"
                   value={agentFilter}
-                  onChange={(v) => {
-                    setAgentFilter(v);
-                    setPage(1);
-                  }}
+                  onChange={(v) => filter({ agent: v || null })}
                   placeholder="All agents"
                   options={agents.map((a) => ({ value: a.id, label: a.name }))}
                 />
@@ -301,14 +328,12 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
                   id="call-filter-status"
                   label="Status"
                   value={statusFilter}
-                  onChange={(v) => {
-                    setStatusFilter(v);
-                    setPage(1);
-                  }}
+                  onChange={(v) => filter({ status: v || null })}
                   placeholder="All statuses"
                   options={STATUS_FILTER_OPTIONS}
                 />
               </div>
+              <FilterChips chips={chips} onClear={() => filter({ day: null, days: null })} />
             </>
           }
         />
@@ -320,7 +345,7 @@ function CallLog({ agents }: { agents: VoiceAgent[] }) {
           isLoading={isLoading}
           error={(error as Error) ?? null}
           emptyMessage={
-            agentFilter || statusFilter
+            agentFilter || statusFilter || day || days
               ? "No calls match these filters."
               : "No calls yet. Place one from an agent above."
           }

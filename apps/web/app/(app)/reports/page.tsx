@@ -2,26 +2,17 @@
 
 import type { LeadStage } from "@dracara/types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Skeleton, cn, enter } from "@dracara/ui";
-import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, BarChart3 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { KpiCard } from "@/components/shared/kpi-card";
 import { EmptyState, ErrorState } from "@/components/shared/states";
-import { apiFetch } from "@/lib/api";
+import { CLOSED_DAYS, decidedLately, isOpen, valueOf } from "@/lib/figures";
 import { count } from "@/lib/format";
-import { DEFAULT_CURRENCY, addTo, formatMoney, formatTotals, mainCurrency, type CurrencyTotals } from "@/lib/money";
+import { addTo, formatTotals, mainCurrency, type CurrencyTotals } from "@/lib/money";
 import { PIPELINE_STAGES } from "@/lib/pipeline-stages";
 import { useAllOpportunities } from "@/lib/queries";
 import { labelOf } from "@/lib/stages";
-
-type Dashboard = {
-  pipeline_total: number;
-  weighted_forecast: number;
-  pipeline_by_currency: CurrencyTotals;
-  mixed_currency: boolean;
-  win_loss_ratio_30d: { wins: number; losses: number };
-  proposals_pending_response: number;
-};
 
 /** The order deals actually move through, so the funnel reads top to bottom. */
 const FUNNEL: LeadStage[] = [
@@ -36,14 +27,11 @@ const FUNNEL: LeadStage[] = [
 ];
 
 export default function ReportsPage() {
-  const summary = useQuery({ queryKey: ["dashboard"], queryFn: () => apiFetch<Dashboard>("/dashboard") });
   const pursuits = useAllOpportunities();
-  const dash = summary.data;
 
   const { stages, sources, open } = useMemo(() => {
     const byStage = new Map<string, { count: number; totals: CurrencyTotals }>();
     const bySource = new Map<string, number>();
-    let active = 0;
     for (const opp of pursuits.data ?? []) {
       const entry = byStage.get(opp.stage) ?? { count: 0, totals: {} };
       entry.count += 1;
@@ -52,25 +40,24 @@ export default function ReportsPage() {
       // Read through the embedded lead: source is a property of the lead, not the deal.
       const source = opp.leads?.lead_source ?? "unknown";
       bySource.set(source, (bySource.get(source) ?? 0) + 1);
-      if (opp.status === "active" || opp.status === "on_hold") active += 1;
     }
     return {
       stages: byStage,
-      sources: [...bySource].map(([source, n]) => ({ label: labelOf(source), count: n })).sort((a, b) => b.count - a.count),
-      open: active,
+      sources: [...bySource].map(([source, n]) => ({ source, label: labelOf(source), count: n })).sort((a, b) => b.count - a.count),
+      open: (pursuits.data ?? []).filter(isOpen),
     };
   }, [pursuits.data]);
 
   const funnel = FUNNEL.map((stage) => ({ stage, count: stages.get(stage)?.count ?? 0 }));
   const widest = Math.max(...funnel.map((row) => row.count), 1);
 
-  const wins = dash?.win_loss_ratio_30d.wins ?? 0;
-  const losses = dash?.win_loss_ratio_30d.losses ?? 0;
+  const { wins, losses } = useMemo(() => decidedLately(pursuits.data ?? []), [pursuits.data]);
+  const unanswered = pursuits.data?.filter((one) => one.awaiting_answer).length;
   const decided = wins + losses;
-  const mixed = Boolean(dash?.mixed_currency);
-  const currency = Object.keys(dash?.pipeline_by_currency ?? {})[0] ?? DEFAULT_CURRENCY;
+  // What is won or lost is no longer in the pipeline. The figure used to include it.
+  const pipeline = valueOf(open);
+  const mixed = Object.keys(pipeline).length > 1;
 
-  const failed = summary.error && !dash ? summary.error : null;
   const pursuitsFailed = pursuits.error && !pursuits.data ? pursuits.error : null;
 
   /** The states that the three cards below share. */
@@ -105,35 +92,31 @@ export default function ReportsPage() {
         </div>
       ) : null}
 
-      {failed ? (
-        <Card>
-          <ErrorState error={failed} what="the figures" onRetry={() => void summary.refetch()} className="py-8" />
-        </Card>
-      ) : (
+      {pursuitsFailed ? null : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <KpiCard
             label="Pipeline"
-            loading={summary.isLoading}
-            value={dash ? formatTotals(dash.pipeline_by_currency) : "—"}
-            hint={pursuits.data ? `${count(open, "open opportunity")}` : undefined}
+            loading={pursuits.isLoading}
+            value={pursuits.data ? formatTotals(pipeline) : "—"}
+            hint={pursuits.data ? count(open.length, "open opportunity") : undefined}
           />
           <KpiCard
             label="Weighted forecast"
-            loading={summary.isLoading}
-            value={dash && !mixed ? formatMoney(dash.weighted_forecast, currency, { compact: true }) : "—"}
-            hint={mixed ? "Not available across several currencies" : "Pipeline × probability"}
+            loading={pursuits.isLoading}
+            value={pursuits.data ? formatTotals(valueOf(open, true)) : "—"}
+            hint="Pipeline × probability"
           />
           <KpiCard
-            label="Win rate, 30 days"
-            loading={summary.isLoading}
+            label={`Win rate, ${CLOSED_DAYS} days`}
+            loading={pursuits.isLoading}
             value={decided ? `${Math.round((wins / decided) * 100)}%` : "—"}
             hint={decided ? `${wins} won · ${losses} lost` : "Nothing closed yet"}
           />
           <KpiCard
             label="Awaiting response"
-            loading={summary.isLoading}
-            value={String(dash?.proposals_pending_response ?? "—")}
-            hint="Proposals sent, no answer"
+            loading={pursuits.isLoading}
+            value={String(unanswered ?? "—")}
+            hint="Opportunities with a proposal and no answer"
           />
         </div>
       )}
@@ -148,7 +131,7 @@ export default function ReportsPage() {
           8,
           <div className="space-y-1.5">
             {funnel.map((row) => (
-              <Bar key={row.stage} label={labelOf(row.stage)} share={row.count / widest} value={String(row.count)} won={row.stage === "won"} />
+              <Bar key={row.stage} label={labelOf(row.stage)} share={row.count / widest} value={String(row.count)} won={row.stage === "won"} to={`/opportunities?stage=${row.stage}`} />
             ))}
           </div>
         )}
@@ -160,7 +143,7 @@ export default function ReportsPage() {
             5,
             <div className="space-y-1.5">
               {sources.map((row) => (
-                <Bar key={row.label} label={row.label} share={row.count / sources[0].count} value={String(row.count)} />
+                <Bar key={row.label} label={row.label} share={row.count / sources[0].count} value={String(row.count)} to={`/opportunities?source=${row.source}`} />
               ))}
             </div>
           )}
@@ -186,6 +169,7 @@ export default function ReportsPage() {
                       share={(row.totals[main] ?? 0) / most}
                       value={formatTotals(row.totals)}
                       won={row.stage === "won" || row.stage === "delivery_transition"}
+                      to={`/opportunities?stage=${row.stage}`}
                     />
                   ))}
                 </div>
@@ -212,15 +196,15 @@ function Report({ title, description, children }: { title: string; description: 
   );
 }
 
-/** One bar, with its name before and its value after it. It grows to its length. */
-function Bar({ label, share, value, won }: { label: string; share: number; value: string; won?: boolean }) {
+/** One bar, with its name before and its value after it. It grows to its length and opens its list. */
+function Bar({ label, share, value, won, to }: { label: string; share: number; value: string; won?: boolean; to: string }) {
   const [grown, setGrown] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setGrown(true), 30);
     return () => clearTimeout(timer);
   }, []);
   return (
-    <div className="group flex items-center gap-3 rounded-lg px-1 py-0.5 transition-colors hover:bg-muted/50">
+    <Link href={to} className="group flex items-center gap-3 rounded-lg px-1 py-0.5 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
       <span className="w-28 shrink-0 truncate text-xs text-muted-foreground transition-colors group-hover:text-foreground sm:w-44">
         {label}
       </span>
@@ -231,6 +215,6 @@ function Bar({ label, share, value, won }: { label: string; share: number; value
         />
       </div>
       <span className="w-20 shrink-0 text-right text-xs font-medium tabular-nums">{value}</span>
-    </div>
+    </Link>
   );
 }

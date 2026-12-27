@@ -15,7 +15,8 @@ with a reason instead of "not found". A role with ``voice_agents.write`` control
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
 from dracara_ai import voice_script
@@ -44,9 +45,14 @@ from app.core.errors import (
     UnprocessableError,
 )
 from app.core.pagination import Page, PageParamsDep
+from app.core.zones import day_bounds, zone_for
 from app.schemas.common import ERROR_RESPONSES
 from app.schemas.voice_agents import (
+    AgentActivity,
     Call,
+    CallActivity,
+    CallDay,
+    CallHour,
     CallListCreate,
     CallListResult,
     CallSummary,
@@ -490,12 +496,16 @@ async def delete_phone_number(phone_number_id: str, db: DbDep, _admin: AdminDep)
 async def list_calls(
     db: DbDep,
     page: PageParamsDep,
-    _perm: ReaderDep,
+    profile: ReaderDep,
     voice_agent_id: Annotated[str | None, Query(description="Restrict to one voice agent.")] = None,
     lead_id: Annotated[str | None, Query(description="Restrict to calls about one lead.")] = None,
     contact_id: Annotated[str | None, Query(description="Restrict to calls with one contact.")] = None,
     call_status: Annotated[CallStatus | None, Query(alias="status")] = None,
     direction: Annotated[CallDirection | None, Query()] = None,
+    day: Annotated[date | None, Query(description="Calls of one day, in your own time zone.")] = None,
+    days: Annotated[
+        int | None, Query(ge=1, le=90, description="Calls of the last days, today included.")
+    ] = None,
 ) -> Page[CallSummary]:
     params: dict[str, str] = {
         "select": "id,voice_agent_id,contact_id,lead_id,direction,status,to_number,from_number,started_at,ended_at,duration_seconds,outcome,created_at",
@@ -513,9 +523,114 @@ async def list_calls(
         params["status"] = f"eq.{call_status.value}"
     if direction:
         params["direction"] = f"eq.{direction.value}"
+    tz, _ = zone_for(profile)
+    if day:
+        start, end = day_bounds(day, tz)
+        params["and"] = f"(created_at.gte.{start.isoformat()},created_at.lt.{end.isoformat()})"
+    elif days:
+        params["created_at"] = f"gte.{_first_moment(days, tz).isoformat()}"
 
     result = await db.select("calls", params=params, count=True)
     return Page.build([CallSummary.model_validate(r) for r in result.rows], page, result.count)
+
+
+#: How many calls the activity looks at. PostgREST hands out a thousand at a time.
+_ACTIVITY_PAGE = 1000
+_ACTIVITY_PAGES = 20
+
+
+def _first_moment(days: int, tz) -> datetime:
+    today = datetime.now(tz).date()
+    return day_bounds(today - timedelta(days=days - 1), tz)[0]
+
+
+@router.get(
+    "/calls/activity",
+    response_model=CallActivity,
+    summary="How the calls went, by day, hour, agent and result",
+    description=(
+        "Counts the calls you may see. Days and hours are in your own time zone. The filters of "
+        "`GET /voice-agents/calls` lead to the calls behind each number."
+    ),
+    responses=ERROR_RESPONSES,
+)
+async def get_call_activity(
+    db: DbDep,
+    profile: ReaderDep,
+    days: Annotated[int, Query(ge=1, le=90, description="How many days, today included.")] = 30,
+) -> CallActivity:
+    tz, tz_name = zone_for(profile)
+    start = _first_moment(days, tz)
+    before = _first_moment(days * 2, tz)
+
+    rows: list[dict] = []
+    complete = False
+    for number in range(_ACTIVITY_PAGES):
+        result = await db.select(
+            "calls",
+            params={
+                "select": "voice_agent_id,direction,status,duration_seconds,created_at",
+                "created_at": f"gte.{start.isoformat()}",
+                "order": "created_at.desc,id.desc",
+                "limit": str(_ACTIVITY_PAGE),
+                "offset": str(number * _ACTIVITY_PAGE),
+            },
+        )
+        rows.extend(result.rows)
+        if len(result.rows) < _ACTIVITY_PAGE:
+            complete = True
+            break
+    earlier = await db.select(
+        "calls",
+        params={
+            "select": "id",
+            "and": f"(created_at.gte.{before.isoformat()},created_at.lt.{start.isoformat()})",
+            "limit": "1",
+        },
+        count=True,
+    )
+
+    first = start.date()
+    by_day = {first + timedelta(days=n): CallDay(date=first + timedelta(days=n)) for n in range(days)}
+    by_status: Counter[str] = Counter()
+    by_hour: dict[tuple[int, int], CallHour] = {}
+    by_agent: dict[str, AgentActivity] = {}
+    talked = 0
+    for row in rows:
+        at = datetime.fromisoformat(str(row["created_at"])).astimezone(tz)
+        done = row["status"] == CallStatus.COMPLETED.value
+        seconds = int(row.get("duration_seconds") or 0)
+        by_status[row["status"]] += 1
+        talked += seconds
+        if (counted := by_day.get(at.date())) is not None:
+            if row["direction"] == CallDirection.INBOUND.value:
+                counted.inbound += 1
+            else:
+                counted.outbound += 1
+        slot = by_hour.setdefault(
+            (at.weekday(), at.hour), CallHour(weekday=at.weekday(), hour=at.hour)
+        )
+        slot.calls += 1
+        slot.completed += done
+        agent = by_agent.setdefault(
+            row["voice_agent_id"], AgentActivity(voice_agent_id=row["voice_agent_id"])
+        )
+        agent.calls += 1
+        agent.completed += done
+        agent.talk_seconds += seconds
+
+    return CallActivity(
+        days=days,
+        total=len(rows),
+        total_before=earlier.count if earlier.count is not None else len(earlier.rows),
+        talk_seconds=talked,
+        by_day=list(by_day.values()),
+        by_status=by_status,
+        by_hour=[by_hour[key] for key in sorted(by_hour)],
+        by_agent=sorted(by_agent.values(), key=lambda one: -one.calls),
+        complete=complete,
+        timezone=tz_name,
+    )
 
 
 @router.get("/calls/{call_id}", response_model=Call, summary="Get full call detail, including transcript", responses=ERROR_RESPONSES)

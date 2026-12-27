@@ -6,6 +6,7 @@ job (own the lead, control the agent, or be an admin); these schemas only shape 
 
 from __future__ import annotations
 
+from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -321,6 +322,45 @@ class CallSummary(APIModel):
     duration_seconds: int | None = None
     outcome: str | None = None
     created_at: datetime | None = None
+
+
+class CallDay(APIModel):
+    date: date_type
+    inbound: int = 0
+    outbound: int = 0
+
+
+class CallHour(APIModel):
+    """How the calls of one hour of the week went. Only hours with calls are listed."""
+
+    weekday: int = Field(ge=0, le=6, description="0 is Monday.")
+    hour: int = Field(ge=0, le=23)
+    calls: int = 0
+    completed: int = 0
+
+
+class AgentActivity(APIModel):
+    voice_agent_id: str
+    calls: int = 0
+    completed: int = 0
+    talk_seconds: int = 0
+
+
+class CallActivity(APIModel):
+    """What the agents did on the phone, over the calls the caller may see."""
+
+    days: int
+    total: int = Field(description="Calls in these days.")
+    total_before: int = Field(description="Calls in the same number of days before, to compare with.")
+    talk_seconds: int = 0
+    by_day: list[CallDay] = Field(default_factory=list, description="Every day, also those without calls.")
+    by_status: dict[CallStatus, int] = Field(default_factory=dict)
+    by_hour: list[CallHour] = Field(default_factory=list)
+    by_agent: list[AgentActivity] = Field(default_factory=list, description="Busiest first.")
+    complete: bool = Field(
+        default=True, description="False when there were too many calls to look at; the oldest are then left out."
+    )
+    timezone: str = Field(description="The zone the days and hours are in.")
 
 
 class CallOffer(APIModel):

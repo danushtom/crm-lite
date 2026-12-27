@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
 
@@ -10,7 +10,7 @@ from app.api.deps import CurrentUserDep, DbDep
 from app.core.config import settings
 from app.core.concurrency import IfMatchDep, set_etag, soft_delete_guarded, update_guarded
 from app.core.pagination import Page, PageParamsDep
-from app.domain.enums import LeadStage, OpportunityStatus
+from app.domain.enums import LeadStage, OpportunityStatus, ProposalStatus
 from app.schemas.common import AUTH_RESPONSES, ERROR_RESPONSES
 from app.schemas.opportunities import (
     Opportunity,
@@ -26,6 +26,9 @@ from app.services import proposals as proposal_service
 from app.services import storage
 
 router = APIRouter(prefix="/opportunities", tags=["Opportunities"])
+
+#: The dashboard's count of proposals without an answer goes by the same two.
+_UNANSWERED = frozenset({ProposalStatus.SENT.value, ProposalStatus.UNDER_REVIEW.value})
 
 _SUMMARY_COLUMNS = "id,lead_id,title,status,stage,quoted_value,currency,deal_probability,priority_score,updated_at,version"
 
@@ -46,7 +49,7 @@ async def list_opportunities(
     ] = None,
 ) -> Page[OpportunityWithLead]:
     params: dict[str, str] = {
-        "select": "*,leads(*,companies(*))",
+        "select": "*,leads(*,companies(*)),proposals(status)",
         "order": "updated_at.desc,id.desc",
         "limit": str(page.limit),
         "offset": str(page.offset),
@@ -57,9 +60,12 @@ async def list_opportunities(
         params["status"] = f"eq.{opportunity_status.value}"
 
     result = await db.select("opportunities", params=params, count=True)
-    return Page.build(
-        [OpportunityWithLead.model_validate(o) for o in result.rows], page, result.count
-    )
+    return Page.build([_board_row(o) for o in result.rows], page, result.count)
+
+
+def _board_row(row: dict[str, Any]) -> OpportunityWithLead:
+    waiting = any(p.get("status") in _UNANSWERED for p in row.get("proposals") or [])
+    return OpportunityWithLead.model_validate({**row, "awaiting_answer": waiting})
 
 
 @router.get(

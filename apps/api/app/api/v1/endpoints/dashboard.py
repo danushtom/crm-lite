@@ -2,24 +2,20 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Query
 
 from app.api.deps import CurrentUserDep, DbDep, ProfileDep
+from app.core.zones import zone_for
 from app.schemas.common import AUTH_RESPONSES
 from app.schemas.dashboard import DashboardMetrics, TrendPoint
 from app.schemas.tasks import FollowUpQueues, Task
 
-logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 UPCOMING_WINDOW_DAYS = 14
-DEFAULT_TIMEZONE = "Asia/Kolkata"
 
 
 def _unwrap_rpc(data: Any) -> dict[str, Any]:
@@ -30,16 +26,6 @@ def _unwrap_rpc(data: Any) -> dict[str, Any]:
         inner = data.get("dashboard_metrics")
         return inner if isinstance(inner, dict) else data
     return {}
-
-
-def _zone_for(profile: dict[str, Any]) -> tuple[ZoneInfo, str]:
-    """Resolve the caller's timezone, falling back rather than failing their dashboard."""
-    name = str(profile.get("timezone") or DEFAULT_TIMEZONE)
-    try:
-        return ZoneInfo(name), name
-    except (ZoneInfoNotFoundError, ValueError):
-        logger.warning("unknown timezone %r on user %s; using %s", name, profile.get("id"), DEFAULT_TIMEZONE)
-        return ZoneInfo(DEFAULT_TIMEZONE), DEFAULT_TIMEZONE
 
 
 @router.get(
@@ -75,7 +61,7 @@ async def get_dashboard(db: DbDep) -> DashboardMetrics:
     responses=AUTH_RESPONSES,
 )
 async def get_follow_ups(db: DbDep, user: CurrentUserDep, profile: ProfileDep) -> FollowUpQueues:
-    tz, tz_name = _zone_for(profile)
+    tz, tz_name = zone_for(profile)
 
     local_now = datetime.now(timezone.utc).astimezone(tz)
     day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)

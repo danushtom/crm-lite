@@ -498,6 +498,23 @@ export interface OpportunityRow {
   deleted_at?: string | null;
 }
 
+/** What the agents did on the phone, from `GET /voice-agents/calls/activity`. */
+export interface CallActivity {
+  days: number;
+  total: number;
+  /** In the same number of days before. */
+  total_before: number;
+  talk_seconds: number;
+  by_day: { date: string; inbound: number; outbound: number }[];
+  by_status: Partial<Record<CallStatus, number>>;
+  /** Weekday 0 is Monday. */
+  by_hour: { weekday: number; hour: number; calls: number; completed: number }[];
+  by_agent: { voice_agent_id: string; calls: number; completed: number; talk_seconds: number }[];
+  /** False when there were too many calls to look at. */
+  complete: boolean;
+  timezone: string;
+}
+
 /** Shape returned by `GET /opportunities/by-lead/{id}` — a light subset of {@link OpportunityRow}. */
 export type OpportunitySummaryRow = Pick<
   OpportunityRow,

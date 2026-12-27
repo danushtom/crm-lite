@@ -27,6 +27,15 @@ const contacts = Array.from({ length: 34 }, (_, i) => ({ id: id(200 + i), compan
 const opportunities = [];
 const leads = Array.from({ length: 28 }, (_, i) => ({ id: id(300 + i), company_id: companies[i % companies.length].id, primary_contact_id: contacts[i % contacts.length].id, owner_id: me.id, project_type: pick(types, i), lead_source: pick(sources, i), last_contact_date: iso(-i), next_followup_date: i % 3 ? iso(i % 9 - 2).slice(0, 10) : null, tags: pick([["priority"], [], ["renewal", "ai"], ["inbound"]], i), created_at: iso(i < 18 ? -i : -(26 + i - 18)), updated_at: iso(-i / 3), version: 1, deleted_at: null }));
 leads.forEach((lead, i) => { if (i % 9 === 8) return; const stage = pick(stages, i); opportunities.push({ id: id(400 + i), lead_id: lead.id, owner_id: me.id, title: `${companies[i % companies.length].name} ${pick(["platform", "portal", "assistant", "app"], i)}`, stage, quoted_value: 18_000 + ((i * 7_300) % 96_000), currency: "USD", deal_probability: (i * 17) % 95 + 5, priority_score: (i * 23) % 100, tags: lead.tags, timeline_weeks: 8 + i % 10, tech_stack: "Next.js, Postgres", requirements_doc: "Booking flow, payments and an admin area.", architecture_notes: null, status: statusOf(stage), score_override: null, score_override_reason: null, created_at: lead.created_at, updated_at: lead.updated_at, version: 1, deleted_at: null }); });
+// Older business, so that the charts have a year behind them. It comes after the rows the films use.
+Array.from({ length: 46 }, (_, i) => {
+  const opened = -(24 + i * 7.3), closed = Math.min(-2 - (i % 5) * 9, opened + 12 + (i % 4) * 9), stage = i % 12 === 5 ? "negotiation" : i % 12 === 9 ? "proposal_sent" : i % 3 === 1 ? "lost" : "won";
+  const at = { created_at: iso(opened), updated_at: iso(closed < opened ? opened + 1 : closed) };
+  const lead = { ...leads[i % 28], ...at, id: id(2300 + i), company_id: companies[(i * 5) % companies.length].id, lead_source: pick(["website", "referral", "website", "linkedin", "cold_call", "website", "referral"], i), last_contact_date: at.updated_at, next_followup_date: null };
+  leads.push(lead);
+  opportunities.push({ ...opportunities[i % 20], ...at, id: id(2400 + i), lead_id: lead.id, title: `${companies[(i * 5) % companies.length].name} ${pick(["portal", "app", "platform"], i)}`, stage, status: statusOf(stage), quoted_value: 14_000 + ((i * 9_700) % 78_000), priority_score: (i * 31) % 100 });
+});
+opportunities.forEach((o, i) => { o.owner_id = pick([me.id, id(2), id(3), me.id, id(2)], i); });
 const tasks = Array.from({ length: 11 }, (_, i) => ({ id: id(500 + i), lead_id: leads[i].id, owner_id: me.id, title: pick(["Send the revised quote", "Call about the timeline", "Share the case study", "Book a demo", "Check the contract"], i), notes: i % 2 ? "They asked for this in the last meeting." : null, due_at: iso(pick([-3, -1, 0, 0, 2, 4, 7, 9, 12, -5, 1], i), 9 + i % 8), status: "pending", outcome_note: null, snoozed_to: null, completed_at: null, created_at: iso(-9), version: 1 }));
 const meetings = Array.from({ length: 24 }, (_, i) => ({ id: id(600 + i), lead_id: leads[i].id, owner_id: me.id, title: pick(["Discovery call", "Demo", "Quarterly review", "Contract talk"], i), google_event_id: null, google_meet_link: i % 2 ? "https://meet.example/abc" : null, scheduled_at: iso(-20 + i * 2, 10 + i % 7), duration_minutes: pick([30, 45, 60], i), status: i < 10 ? "completed" : "scheduled", outcome: i < 10 ? "interested" : null, outcome_notes: null, created_at: iso(-30), version: 1 }));
 const activities = Array.from({ length: 40 }, (_, i) => ({ id: id(700 + i), lead_id: leads[i % 8].id, type: pick(["call", "email", "note", "meeting", "stage_change"], i), description: pick(["Talked about scope and budget", "Sent the proposal summary", "They prefer a phased rollout", "Met the whole team", "Moved to discovery"], i), outcome: i % 3 ? null : "Positive", performed_by: me.id, performed_at: iso(-i / 2), metadata: null }));
@@ -40,12 +49,33 @@ const prices = { enabled: true, currency: "USD", items: [{ name: "Discovery spri
 const controller = (a) => ({ id: a.id, full_name: a.full_name, avatar_url: a.avatar_url ?? null, has_ai_seat: Boolean(a.has_ai_seat) });
 const voice = ["Inbound receptionist", "Outbound qualifier", "Win-back caller"].map((name, i) => ({ id: id(40 + i), name, persona_name: pick(["Maya", "Leo", "Iris"], i), role_title: pick(["Receptionist", "Sales development", "Account care"], i), avatar_key: pick(["aurora", "cobalt", "ember"], i), script, data_access: access, system_prompt: "You are an AI assistant who calls for Verma Studio, a software studio. Say so in your first sentence, and that the call may be recorded. Find out whether there is a real project behind the enquiry. Ask one question at a time. Never name a price that is not in the documents. If the person does not want to be called again, thank them, note it, and end the call.", direction: pick(["inbound", "outbound", "both"], i), voice_id: null, platform: "vapi", platform_assistant_id: "a", phone_number_id: i ? null : id(60), disclosure_script: "This call may be recorded.", is_active: i !== 2, version: 1, negotiation: i ? {} : prices, monthly_call_limit: i ? null : 400, handoff_number: i ? null : "+919845000001", controllers: agents.slice(1, 3 - i).map(controller), can_control: true }));
 const calls = Array.from({ length: 14 }, (_, i) => ({ id: id(1000 + i), voice_agent_id: voice[i % 3].id, contact_id: contacts[i].id, lead_id: leads[i].id, direction: i % 2 ? "outbound" : "inbound", status: pick(["completed", "completed", "completed", "completed", "in_progress"], i), to_number: "+91 98450 00000", from_number: "+91 80000 00000", started_at: iso(-i / 5), ended_at: iso(-i / 5), duration_seconds: 60 + i * 17, outcome: pick(["Meeting booked", "Wants a proposal", "Call back next week"], i), created_at: iso(-i / 5), recording_url: null, transcript: "Maya: Verma Studio, this is Maya, the AI assistant. This call may be recorded. How can I help?\n\nRavi: We need a booking system for two depots. Do you build that sort of thing?\n\nMaya: We do. When would you like it to go live, and who else decides on it?\n\nRavi: By spring. Just me and our CFO.\n\nMaya: Then let's get you both on a call with Asha. Thursday at ten?\n\nRavi: Perfect.", summary: "Northwind Freight needs a booking system for two depots, live by spring. Ravi decides together with the CFO. A call with Asha is booked for Thursday at 10:00.", suggested_next_action: "Send Ravi and the CFO the case study before Thursday", offers: i ? [] : [["15000", "17000", null, "countered"], ["16200", "16200", "Half of it up front", "countered"], ["16200", "16200", "Half of it up front", "agreed"]].map(([their_offer, our_offer, in_return, result]) => ({ item: "Web app", currency: "USD", list_price: "18000", their_offer, our_offer, in_return, result })) }));
+// The rest of the month. Office hours are busier than evenings, and weekends are quiet.
+Array.from({ length: 190 }, (_, i) => {
+  const at = new Date(now - (3 + (i * 26.7) / 190) * day); at.setHours(pick([9, 10, 11, 14, 15, 16, 10, 12, 17, 19, 11, 15], i * 7 + (i % 5)), (i * 13) % 60, 0, 0);
+  if ((at.getDay() === 0 || at.getDay() === 6) && i % 4) return;
+  const status = pick(["completed", "completed", "completed", "failed", "completed", "completed", "no_consent_blocked", "completed", "completed"], i * 5);
+  calls.push({ ...calls[i % 14], id: id(3000 + i), voice_agent_id: voice[pick([1, 1, 0, 2, 1, 0], i)].id, direction: i % 3 === 2 ? "inbound" : "outbound", status, duration_seconds: status === "completed" ? 70 + ((i * 37) % 320) : 0, outcome: status === "completed" ? pick(["Meeting booked", "Wants a proposal", "Not now", "Call back next week"], i) : null, started_at: at.toISOString(), ended_at: at.toISOString(), created_at: at.toISOString() });
+});
+const localDay = (when) => { const d = new Date(when); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const since = (days) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - days + 1); return d; };
+function activity(days) {
+  const seen = calls.filter((c) => new Date(c.created_at) >= since(days)), hours = new Map(), by = {};
+  for (const c of seen) {
+    const at = new Date(c.created_at), weekday = (at.getDay() + 6) % 7, key = `${weekday}-${at.getHours()}`;
+    const slot = hours.get(key) ?? { weekday, hour: at.getHours(), calls: 0, completed: 0 };
+    slot.calls += 1; slot.completed += Number(c.status === "completed"); hours.set(key, slot); by[c.status] = (by[c.status] ?? 0) + 1;
+  }
+  const talk = (list) => list.reduce((sum, c) => sum + (c.duration_seconds ?? 0), 0);
+  return { days, total: seen.length, total_before: 104, talk_seconds: talk(seen), by_status: by, by_hour: [...hours.values()], complete: true, timezone: "Asia/Kolkata",
+    by_day: Array.from({ length: days }, (_, i) => { const d = since(days); d.setDate(d.getDate() + i); const list = seen.filter((c) => localDay(c.created_at) === localDay(d)); return { date: localDay(d), inbound: list.filter((c) => c.direction === "inbound").length, outbound: list.filter((c) => c.direction === "outbound").length }; }),
+    by_agent: voice.map((v) => { const list = seen.filter((c) => c.voice_agent_id === v.id); return { voice_agent_id: v.id, calls: list.length, completed: list.filter((c) => c.status === "completed").length, talk_seconds: talk(list) }; }).sort((x, y) => y.calls - x.calls) };
+}
 const queue = contacts.slice(3, 9).map((c, i) => ({ id: id(1400 + i), contact_id: c.id, contact_name: c.full_name, lead_id: null, reason: i ? "list" : "form", note: i ? "Is the project from spring on again?" : null, status: pick(["waiting", "waiting", "waiting", "done", "skipped", "waiting"], i), due_at: iso(0.1 * i), attempts: i % 3, detail: pick([null, null, "No answer", null, "No answer, after 3 tries", "Waiting for a good hour where they are"], i), call_id: null, created_at: iso(-1) }));
 
 const db = { companies, contacts, leads, opportunities, tasks, meetings, notifications };
 const company = (cid) => companies.find((c) => c.id === cid);
 const fullLead = (l) => l && { ...l, companies: company(l.company_id) ?? null, opportunities: opportunities.filter((o) => o.lead_id === l.id && !o.deleted_at) };
-const fullOpportunity = (o) => o && { ...o, leads: fullLead(leads.find((l) => l.id === o.lead_id)), proposals: proposals.filter((p) => p.opportunity_id === o.id) };
+const fullOpportunity = (o) => o && { ...o, leads: fullLead(leads.find((l) => l.id === o.lead_id)), proposals: proposals.filter((p) => p.opportunity_id === o.id), awaiting_answer: proposals.some((p) => p.opportunity_id === o.id && ["sent", "under_review"].includes(p.status)) };
 const fullContact = (c) => c && { ...c, companies: company(c.company_id) ?? null };
 const shape = { leads: fullLead, opportunities: fullOpportunity, contacts: fullContact };
 
@@ -61,7 +91,11 @@ function dashboard() {
   const total = open.reduce((s, o) => s + o.quoted_value, 0);
   return { pipeline_total: total, weighted_forecast: open.reduce((s, o) => s + (o.quoted_value * o.deal_probability) / 100, 0), stage_values: stage, pipeline_by_currency: by, mixed_currency: Object.keys(by).length > 1, followups_today_count: 2, overdue_tasks_count: 3, proposals_pending_response: 2, hot_leads_needing_action: leads.slice(3, 6).map((l) => l.id), win_loss_ratio_30d: { wins: 5, losses: 2 } };
 }
-const trend = (n) => Array.from({ length: n }, (_, i) => { const d = new Date(); d.setMonth(d.getMonth() - (n - 1 - i), 1); return { month: d.toISOString().slice(0, 7), label: d.toLocaleString("en", { month: "short" }), won_value: [38_000, 52_000, 47_000, 71_000, 66_000, 94_000][i % 6], won_count: 1 + i % 4, opened_value: [90_000, 110_000, 104_000, 142_000, 151_000, 176_000][i % 6], opened_count: 3 + i % 5 }; });
+const trend = (n) => Array.from({ length: n }, (_, i) => {
+  const d = new Date(); d.setUTCDate(15); d.setUTCMonth(d.getUTCMonth() - (n - 1 - i)); const month = d.toISOString().slice(0, 7);
+  const won = opportunities.filter((o) => o.stage === "won" && o.updated_at.startsWith(month)), opened = opportunities.filter((o) => o.created_at.startsWith(month)), sum = (list) => list.reduce((all, o) => all + (o.quoted_value ?? 0), 0);
+  return { month, label: d.toLocaleString("en", { month: "short" }), won_value: sum(won), won_count: won.length, opened_value: sum(opened), opened_count: opened.length };
+});
 
 function change(list, rid, body, req, what) {
   const row = find(list, rid, what);
@@ -144,7 +178,8 @@ function answer(method, url, body, req) {
   if (path === "/voice-agents/phone-numbers") return [{ id: id(60), e164_number: "+918000000000", provider: "twilio", provider_number_sid: null, assigned_voice_agent_id: voice[0].id, connected: true }];
   if (path === "/voice-agents/compliance-status") return { acknowledged: true };
   if (path === "/voice-agents/script-preview") return { preview: [{ label: "Opening", detail: script.opening, kind: "says" }, { label: "Question", detail: "What are you working on?", kind: "asks" }], disclosure_script: "This call may be recorded.", system_prompt: "You are an AI assistant who calls for Verma Studio, a software studio. Say so in your first sentence, and that the call may be recorded. Find out whether there is a real project behind the enquiry. Ask one question at a time. Never name a price that is not in the documents. If the person does not want to be called again, thank them, note it, and end the call." };
-  if (path === "/voice-agents/calls") return page(calls.filter((x) => !url.searchParams.get("status") || x.status === url.searchParams.get("status")).filter((x) => !url.searchParams.get("voice_agent_id") || x.voice_agent_id === url.searchParams.get("voice_agent_id")), url);
+  if (path === "/voice-agents/calls/activity") return activity(Number(url.searchParams.get("days") ?? 30));
+  if (path === "/voice-agents/calls") return page(calls.filter((x) => !url.searchParams.get("day") || localDay(x.created_at) === url.searchParams.get("day")).filter((x) => !url.searchParams.get("days") || new Date(x.created_at) >= since(Number(url.searchParams.get("days")))).filter((x) => !url.searchParams.get("status") || x.status === url.searchParams.get("status")).filter((x) => !url.searchParams.get("voice_agent_id") || x.voice_agent_id === url.searchParams.get("voice_agent_id")), url);
   if (a === "voice-agents" && b === "calls") return find(calls, c, "Call");
   if (a === "voice-agents" && c === "documents") return [];
   if (a === "voice-agents" && c === "controllers") return Object.assign(find(voice, b, "Agent"), { controllers: body.user_ids.map((x) => controller(agents.find((y) => y.id === x))) });

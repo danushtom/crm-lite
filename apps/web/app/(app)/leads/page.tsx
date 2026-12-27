@@ -10,17 +10,20 @@ import { LeadBulkActions } from "@/components/leads/lead-bulk-actions";
 import { LeadsGallery } from "@/components/leads/leads-gallery";
 import { useRowSelection } from "@/components/shared/bulk-actions";
 import { DataTable, type Column } from "@/components/shared/data-table";
+import { FilterChips } from "@/components/shared/filter-chips";
 import { SortMenu } from "@/components/shared/gallery";
 import { ListToolbar, ToolbarSearch, useListView } from "@/components/shared/list-toolbar";
 import { EmptyState } from "@/components/shared/states";
 import { StatsStrip } from "@/components/shared/stats-strip";
 import { TablePagination } from "@/components/shared/table-pagination";
+import { LEAD_FILTERS } from "@/lib/figures";
 import { count, parseDate } from "@/lib/format";
 import { leadCurrency, leadScore, leadStage, leadValue } from "@/lib/leads";
 import { addTo, formatMoney, formatTotals, mainCurrency, type CurrencyTotals } from "@/lib/money";
 import { useAllContacts, useAllLeads } from "@/lib/queries";
 import { stageBadge, labelOf } from "@/lib/stages";
 import { compareValues, usePagination, useSort } from "@/lib/use-table-controls";
+import { useFilters } from "@/lib/use-filters";
 import { useSearchText } from "@/lib/use-url-state";
 
 type LeadSortKey = "projectType" | "stage" | "score" | "value" | "source" | "nextFollowup";
@@ -131,7 +134,10 @@ export default function LeadsPage() {
   const [showAi, setShowAi] = useState(false);
   const [searchQuery, setSearchQuery] = useSearchText();
   const { sortKey, sortDirection, toggleSort } = useSort<LeadSortKey>("score", "desc");
-  const { data: leads = [], isLoading, error, refetch } = useAllLeads();
+  const { data: everyLead = [], isLoading, error, refetch } = useAllLeads();
+  const filters = useFilters(LEAD_FILTERS);
+  const { keep } = filters;
+  const leads = useMemo(() => keep(everyLead), [keep, everyLead]);
   // The page only waits for the leads; the names of the contacts fill in when they come.
   const { data: contacts = [] } = useAllContacts();
 
@@ -196,8 +202,18 @@ export default function LeadsPage() {
     };
   }, [rows]);
 
-  const problem = leads.length ? null : error;
-  const empty = searchQuery.trim() ? (
+  const problem = everyLead.length ? null : error;
+  const empty = filters.chips.length && !leads.length ? (
+    <EmptyState
+      icon={Target}
+      title="No lead fits this"
+      action={
+        <Button variant="outline" size="sm" onClick={filters.clear}>
+          Show all leads
+        </Button>
+      }
+    />
+  ) : searchQuery.trim() ? (
     <EmptyState
       icon={Target}
       title={`No lead matches “${searchQuery.trim()}”`}
@@ -236,6 +252,7 @@ export default function LeadsPage() {
           </>
         }
       />
+      <FilterChips chips={filters.chips} onClear={filters.clear} found={isLoading ? undefined : count(leads.length, "lead")} />
 
       <StatsStrip
         loading={isLoading}
