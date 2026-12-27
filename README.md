@@ -20,6 +20,7 @@ For the full business and technical design record, including everything shipped 
 | AI call notes — summary, action items and a follow-up date from every call transcript | Shipped |
 | AI proposal drafting — a first draft from lead intelligence and requirements | Shipped |
 | AI deal health monitor — nightly at-risk review, surfaced on the dashboard and in owner notifications | Shipped |
+| AI apps of one's own (Claude and others, over MCP), with the access of whoever connects them | Built, not yet run against a real project |
 | Retrieval over voice-agent documents (Qdrant), so the agent can quote real pricing mid-call | Shipped |
 | Configurable pipeline stages | Not built — stages are a fixed 12-value enum |
 | Billing — per-seat plans on Dodo Payments, 14-day no-card trial, read-only after it lapses | Shipped |

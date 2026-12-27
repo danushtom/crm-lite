@@ -295,6 +295,32 @@ The OpenAI key lives **only** in the backend. The web app never talks to a model
 
 Check spend with `GET /api/v1/ai/usage` (admin only), or read `public.ai_usage` directly.
 
+### 8.4 AI apps of one's own (MCP)
+
+People can let Claude, Claude Code or another AI app work in the CRM for them. It sees what they see, and can add and change leads, deals, contacts, tasks and notes. It can't delete, call, invite or touch the plan through the CRM. It needs no key from you: whoever uses the app pays for it.
+
+**This was built from Supabase's documentation and source code and tested against a stand-in. It has not run against a real project yet.** Supabase's part of it is in beta. Try it in a project without customers first.
+
+1. In the Supabase dashboard, under **Authentication → OAuth Server**, turn on the OAuth 2.1 server, set the authorization path to `/oauth/consent`, and allow dynamic client registration, which lets apps such as Claude register themselves.
+2. Under **Authentication → URL Configuration**, the Site URL has to be the address of the web app. The page for the yes is `<Site URL>/oauth/consent`.
+3. Use asymmetric signing keys (**Settings → JWT Keys**). The API then checks tokens with the public key.
+4. Set these for the API, and restart it:
+
+| Variable | Notes |
+| --- | --- |
+| `MCP_ENABLED` | `true` turns it on. `false` by default |
+| `API_PUBLIC_BASE_URL` | Address of the API as the world sees it. Apps connect to `<that>/mcp`, and a sign-in is only good for exactly that address |
+
+A proxy in front has to pass on `/mcp` and `/.well-known/oauth-protected-resource/mcp`.
+
+Everyone then finds the steps in **Settings → AI apps**, and can disconnect an app there. An admin decides who may: it takes an AI seat and the permission `ai.read`, and taking either away works at once.
+
+What to know:
+
+- **The app's key is as strong as its person.** Supabase has no weaker kind yet. `/mcp` only offers what is on its list, and the rest of the API refuses the key. But the same key also opens Supabase's own address for the database, within row-level security. That is why the page for the yes warns people. To rule it out, add restrictive policies on `auth.jwt() ->> 'client_id'`, which then also closes `/mcp`.
+- **Accounts with two-step sign-in can't connect an app.** Supabase gives apps a session without the second step, and the database refuses that for these accounts. Don't loosen it: Supabase does not ask for the second step before it connects an app either.
+- What an app can do is the list in `apps/api/app/services/mcp_tools.py`.
+
 ## 9. Billing (Dodo Payments)
 
 Every new organization gets a 14-day free trial with every feature and up to 5 seats, no card required. When it ends without a subscription the workspace becomes read-only: every read still works, every write returns `402` (`code: subscription_inactive`), and admins see a banner pointing at **Settings -> Billing**. Everyone who signs in has a seat. The people an admin chooses have an **AI seat** on top: only they use the AI features and control voice agents, and only they are billed for it.

@@ -105,6 +105,8 @@ Every model call in the product lives in `packages/ai` (`dracara_ai`), installed
 
 The assistant's tools (`app/services/ai/assistant_tools.py`) bind to the **caller's RLS-scoped `DbDep` client, never `AdminDbDep`**. That is the entire security argument for the feature: the model cannot read a row the user could not already open, and there is no org id in that module to get wrong. Swapping in the admin client would silently undo it.
 
+**AI apps from outside come in through `/mcp` only** (`app/api/mcp.py`). Supabase signs them in, and their token names the app in `client_id`; `get_current_user` refuses such a token everywhere else. A tool is a line in `app/services/mcp_tools.py` that points at an endpoint, called in-process as that person, so a new one needs no checks of its own. Never add one that deletes, calls, invites or spends.
+
 `ai_usage` attributes every call to an organization and `AI_MONTHLY_TOKEN_BUDGET` caps it — one API key serves every tenant.
 
 **Web research (`search.py`, `graphs/research.py`) is where the product meets the open web.** Outbound, only a company's name and domain may reach Exa — `company_queries()` takes exactly those two strings so there is no channel for CRM content; never add one. Inbound, page text is untrusted: the research graph has no tools and writes nothing, `verify_citations()` drops any claim whose citation is not a source actually retrieved, and enums/URLs are validated in code. Research returns *suggestions*; applying one is an ordinary `PATCH /companies/{id}` with `If-Match`. The API reads the company or lead through `DbDep` *before* searching, so an invisible record is a 404 and its name never leaves the product.

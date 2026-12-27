@@ -34,6 +34,8 @@ The service asks for the consent, keeps to calling hours, and remembers who does
 ## 5. AI in general
 
 AI can be wrong. Check summaries, scores, drafts and research before you rely on them or send them to anyone. Do not let them decide on their own about people in matters that have legal or similar effects for them.
+{{?apps}}
+{{?apps}}If you connect an AI app of your own, that is your choice. It gets the access that you have, what it does counts as done by you, and the terms of its provider apply. We are not responsible for what it does.
 
 ## 6. What is not allowed
 

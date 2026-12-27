@@ -25,6 +25,7 @@ import { BillingSummaryCard } from "@/components/billing/billing-summary-card";
 import { CallRulesCard } from "@/components/settings/call-rules-card";
 import { WorkspaceDataCard, YourDataCard } from "@/components/settings/your-data-card";
 import { TwoFactorCard } from "@/components/settings/two-factor-card";
+import { AiAppsCard } from "@/components/settings/ai-apps-card";
 import { useApiMutation } from "@/lib/use-api-mutation";
 import { browserTimezone, sameTimezone, timezoneLabel, timezoneOptions } from "@/lib/timezones";
 
@@ -176,6 +177,8 @@ export default function SettingsPage() {
       </Card>
 
       <TwoFactorCard />
+
+      <AiAppsCard />
 
       <YourDataCard />
 

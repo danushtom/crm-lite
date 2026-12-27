@@ -141,6 +141,10 @@ class Settings(BaseSettings):
     #: billed to all of them. Enforced in `app/services/ai/budget.py`.
     ai_monthly_token_budget: int = Field(default=0, validation_alias="AI_MONTHLY_TOKEN_BUDGET")
 
+    #: Lets people connect AI apps of their own, over MCP. Supabase signs them in, so its OAuth server
+    #: has to be switched on first. See "AI apps" in SETUP.md.
+    mcp_enabled: bool = Field(default=False, validation_alias="MCP_ENABLED")
+
     @property
     def ai_configured(self) -> bool:
         """Whether AI endpoints can do real work. False turns them into a clear 503 rather

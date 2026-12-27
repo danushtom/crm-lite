@@ -13,7 +13,7 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.errors import ForbiddenError, PaymentRequiredError, UnauthorizedError
-from app.core.security import TokenUser, decode_access_token_async
+from app.core.security import INSIDE, TokenUser, decode_access_token_async
 from app.db.supabase import SupabaseAdminClient, SupabaseClient
 from app.services import billing
 
@@ -40,6 +40,9 @@ AccessTokenDep = Annotated[str, Depends(get_access_token)]
 async def get_current_user(request: Request, token: AccessTokenDep) -> TokenUser:
     """Verify the caller's token and expose it for rate-limit keying and logging."""
     user = await decode_access_token_async(token)
+    # An AI app only gets in through /mcp, where what it can do is a list. See app/api/mcp.py.
+    if user.client_id and not request.scope.get(INSIDE):
+        raise ForbiddenError("AI apps reach the CRM only through /mcp", code="ai_app_not_here")
     request.state.user = user
     return user
 

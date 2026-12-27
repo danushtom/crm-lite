@@ -15,6 +15,8 @@ Do not put special categories of data into the service, such as data about healt
 
 We process the data only as you instruct us. The terms, your settings and what you do in the service are your instructions. We tell you if we think that one of them breaks the law. If the law requires us to do something else with the data, we tell you before, unless it forbids that.
 
+{{?apps}}If you let your people connect AI apps of their own, by giving them an AI seat and the permission for it, you decide that the data they can see goes to the companies behind those apps. They work for you then, and not for us.
+{{?apps}}
 You make sure that you are allowed to use the data and to give it to us. That includes the consent of the people you call.
 
 ## 3. People who work for us

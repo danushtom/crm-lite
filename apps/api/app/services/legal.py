@@ -55,6 +55,7 @@ def _features(config: Settings) -> dict[str, bool]:
         "google": bool(config.google_client_id),
         "sentry": bool(config.sentry_dsn),
         "ai": config.ai_configured,
+        "apps": config.mcp_enabled,
         "research": config.research_configured,
     }
 

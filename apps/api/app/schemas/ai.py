@@ -72,6 +72,10 @@ class AiStatus(APIModel):
     research_configured: bool = Field(
         default=False, description="Web research needs EXA_API_KEY in addition to the AI settings"
     )
+    apps_address: str | None = Field(
+        default=None,
+        description="Where AI apps of one's own connect (MCP). Absent where that is not switched on.",
+    )
     detail: str
 
 

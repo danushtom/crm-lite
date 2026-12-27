@@ -65,19 +65,43 @@ def _require_configured() -> None:
     summary="Whether AI features are configured in this deployment",
     responses=ERROR_RESPONSES,
 )
-async def ai_status(_user: CurrentUserDep) -> AiStatus:
+async def ai_status(request: Request, _user: CurrentUserDep) -> AiStatus:
     """Lets the web app hide AI affordances rather than offering buttons that 501."""
     configured = settings.ai_configured
     return AiStatus(
         enabled=settings.ai_enabled,
         configured=configured,
         research_configured=settings.research_configured,
+        apps_address=(
+            f"{settings.api_public_base_url.rstrip('/') or str(request.base_url).rstrip('/')}/mcp"
+            if settings.mcp_enabled
+            else None
+        ),
         detail=(
             "AI features are ready."
             if configured
             else "Set AI_ENABLED=true and OPENAI_API_KEY to enable AI features."
         ),
     )
+
+
+@router.post(
+    "/apps/check",
+    status_code=204,
+    summary="Whether you may let an AI app of your own work in the CRM",
+    description=(
+        "Answers 204 for whoever has an AI seat and the permission `ai.read`, and says why not to "
+        "everyone else. Asked before each use of a tool in `app/api/mcp.py`, so that taking either "
+        "away takes effect at once."
+    ),
+    responses=ERROR_RESPONSES,
+)
+async def may_use_apps(
+    _perm: Annotated[dict, Depends(require_permission("ai.read"))],
+) -> Response:
+    if not settings.mcp_enabled:
+        raise NotConfiguredError("AI apps are not switched on on this server. Set MCP_ENABLED=true.")
+    return Response(status_code=204)
 
 
 @router.post(

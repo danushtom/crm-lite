@@ -123,6 +123,8 @@ def test_status_tells_the_client_whether_to_offer_ai(authed_client, fake_db, tes
         "configured": True,
         # No EXA_API_KEY in this test run, so research buttons stay hidden.
         "research_configured": False,
+        # Nor can people connect AI apps of their own, unless the operator turns that on.
+        "apps_address": None,
         "detail": "AI features are ready.",
     }
 

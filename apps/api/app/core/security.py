@@ -25,6 +25,10 @@ from app.core.errors import ServiceUnavailableError, UnauthorizedError
 ASYMMETRIC_ALGS = frozenset({"ES256", "RS256"})
 SYMMETRIC_ALGS = frozenset({"HS256"})
 
+#: Marks a request that this server makes to itself for an AI app (app/api/mcp.py). It is part of the
+#: ASGI scope, which nothing from outside can write to.
+INSIDE = "crm.inside"
+
 _jwk_client: PyJWKClient | None = None
 _jwk_lock = threading.Lock()
 
@@ -38,6 +42,8 @@ class TokenUser:
     role: str | None = None
     #: Authenticator assurance level: "aal1" (password) or "aal2" (password + second factor).
     aal: str | None = None
+    #: The AI app that acts for this person. Absent for people themselves.
+    client_id: str | None = None
 
     @property
     def id(self) -> str:
@@ -75,11 +81,13 @@ def _claims_to_user(payload: dict[str, Any]) -> TokenUser:
     email = payload.get("email")
     role = payload.get("role")
     aal = payload.get("aal")
+    client_id = payload.get("client_id")
     return TokenUser(
         sub=sub,
         email=email if isinstance(email, str) else None,
         role=role if isinstance(role, str) else None,
         aal=aal if isinstance(aal, str) else None,
+        client_id=str(client_id) if client_id else None,
     )
 
 

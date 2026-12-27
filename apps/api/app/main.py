@@ -16,6 +16,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from slowapi.middleware import SlowAPIMiddleware
 
 from app.api.health import router as health_router
+from app.api.mcp import router as mcp_router
 from app.api.v1.router import api_router as v1_router
 from app.core.config import API_V1_PREFIX, settings
 from app.core.errors import APIError, register_exception_handlers
@@ -164,6 +165,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(v1_router, prefix=API_V1_PREFIX)
+    app.include_router(mcp_router)
 
     @app.get(
         "/",
