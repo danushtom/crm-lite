@@ -37,6 +37,8 @@ from app.schemas.ai import (
     CompanyResearchOut,
     DealHealthSnapshot,
     FieldSuggestion,
+    FollowUpOut,
+    FollowUpRequest,
     LeadBriefBody,
     LeadBriefOut,
     ResearchRequest,
@@ -45,6 +47,7 @@ from app.schemas.ai import (
 )
 from app.schemas.common import ERROR_RESPONSES
 from app.services.ai import assistant_tools, budget, proposal_drafting
+from app.services.ai import follow_up as follow_up_service
 from app.services.ai import research as research_service
 
 logger = logging.getLogger(__name__)
@@ -517,3 +520,46 @@ async def get_lead_brief(
         research_id=row.get("research_id"),
         created_at=row.get("created_at"),
     )
+
+
+@router.post(
+    "/leads/{lead_id}/follow-up",
+    response_model=FollowUpOut,
+    summary="Draft a follow-up message to a lead",
+    description=(
+        "Writes one email or WhatsApp message from the lead's notes and recent activity. It is "
+        "neither stored nor sent: the rep changes it and sends it themselves. The deal's value, "
+        "stage and probability are never part of what the model sees."
+    ),
+    responses=ERROR_RESPONSES,
+)
+@limiter.limit("20/minute")
+async def follow_up_lead(
+    request: Request,
+    # slowapi writes its rate-limit headers onto this; see `draft_proposal`.
+    response: Response,
+    lead_id: str,
+    payload: FollowUpRequest,
+    db: DbDep,
+    admin_db: AdminDbDep,
+    profile: ProfileDep,
+    _perm: Annotated[dict, Depends(require_permission("ai.read"))],
+) -> FollowUpOut:
+    _require_configured()
+    organization_id = profile["organization_id"]
+    await budget.assert_within_budget(admin_db, organization_id)
+    try:
+        draft, usage = await follow_up_service.write_for_lead(
+            db,
+            lead_id=lead_id,
+            rep=profile,
+            channel=payload.channel,
+            goal=payload.goal,
+            wish=payload.wish,
+        )
+    except AiNotConfiguredError as exc:
+        raise NotConfiguredError(str(exc)) from exc
+    except AiUpstreamError as exc:
+        raise UpstreamError(str(exc)) from exc
+    await budget.record(admin_db, organization_id=organization_id, usage=usage, user_id=profile["id"])
+    return FollowUpOut(**draft.model_dump())

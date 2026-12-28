@@ -291,6 +291,7 @@ The OpenAI key lives **only** in the backend. The web app never talks to a model
 | Proposal drafting | `POST /api/v1/ai/proposals/{id}/draft`, on demand |
 | Company research | `POST /api/v1/ai/companies/{id}/research`, on demand from the company page. Returns cited facts and *suggested* edits; applying them is a normal company edit |
 | Pre-call brief | `POST /api/v1/ai/leads/{id}/brief`, on demand from the lead page |
+| Follow-up | `POST /api/v1/ai/leads/{id}/follow-up`, on demand from the lead page. A draft only: nothing is stored or sent. The deal's value, stage and probability, notes for colleagues, budget, competitors and strategy never reach the model |
 | Calendar push | Worker `calendar_push`, every 2 minutes, so a meeting the voice agent books reaches the rep's Google Calendar |
 
 Check spend with `GET /api/v1/ai/usage` (admin only), or read `public.ai_usage` directly.

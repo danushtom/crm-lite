@@ -23,6 +23,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ActivityFeed } from "@/components/activities/activity-feed";
+import { FollowUp } from "@/components/leads/follow-up";
 import { LeadTasks } from "@/components/leads/lead-tasks";
 import { OpenPursuitButton } from "@/components/leads/open-pursuit";
 import { PreCallBrief } from "@/components/leads/pre-call-brief";
@@ -96,6 +97,7 @@ export default function LeadOverviewPage() {
         <div className="space-y-4">
           {/* First in the column: it is what a rep opens this page for just before a call. */}
           <PreCallBrief leadId={id} />
+          <FollowUp leadId={id} email={contact.data?.email} phone={contact.data?.phone} />
           <Section icon={Building2} title="Company">
             {company.isLoading || !data ? (
               <PersonSkeleton square />

@@ -14,6 +14,8 @@ points:
     text: What the company does, news about it and the technology it uses, from the public web, with a link to each source.
   - title: A brief before the call
     text: Who they are, why now, points to make and questions to ask.
+  - title: The follow-up, half written
+    text: An email or a WhatsApp message that picks up what was said last. You change it and send it yourself, and it never mentions your price or your notes.
   - title: Notes after the call
     text: AI agents' calls end with a summary, next steps and a date for the follow-up.
   - title: Ask your pipeline

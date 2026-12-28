@@ -165,3 +165,18 @@ class LeadBriefOut(APIModel):
     brief: LeadBriefBody
     research_id: str | None = None
     created_at: datetime | None = None
+
+
+class FollowUpRequest(APIModel):
+    channel: Literal["email", "whatsapp"] = "email"
+    goal: Literal["next_step", "after_meeting", "after_proposal", "wake_up"] = "next_step"
+    #: What it should say, in the rep's own words.
+    wish: str = Field(default="", max_length=1000)
+
+
+class FollowUpOut(APIModel):
+    subject: str
+    body: str
+    #: Which facts it uses, for the rep to check.
+    resting_on: list[str] = Field(default_factory=list)
+    ask_first: list[str] = Field(default_factory=list)
