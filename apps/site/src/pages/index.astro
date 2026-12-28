@@ -9,6 +9,7 @@ import { brand, logos, plans, quotes, signUp, trialDays } from "../settings";
 import { inOrder } from "../pages";
 import opportunities from "../assets/shots/opportunities.webp";
 import lead from "../assets/shots/lead.webp";
+import message from "../assets/shots/message.webp";
 import opportunity from "../assets/shots/opportunity.webp";
 import followups from "../assets/shots/followups.webp";
 import reports from "../assets/shots/reports.webp";
@@ -29,6 +30,7 @@ const events = [
 const weeks = [
   { when: "Week 1", title: "Know who you are about to call", text: "CRM Lite reads what is public about the company, names its sources, and writes a short brief: who they are, why now, and what to ask.", link: ["/features/ai-assistant", "Research and briefs"], shot: lead, clip: "brief", note: "Made-up company, example text.", alt: "A pre-call brief is written: who they are, why now, what to say and what to ask" },
   { when: "Week 3", title: "Send version three, and know it is version three", text: "Start from a first draft made of your notes and their requirements. Every version keeps its value, its file and its answer.", link: ["/features/proposals", "Proposals"], shot: opportunity, clip: "proposal", note: "Made-up client, example text.", alt: "A first draft of a proposal is written, with a marked gap where the price is missing" },
+  { when: "Week 4", title: "They answered. Now what do they want?", text: "Paste their email or their message. CRM Lite says what they ask for and how they feel about it, and suggests the next step. Keep it with one click.", link: ["/features/ai-assistant", "What the assistant does"], shot: message, clip: "message", note: "Made-up customer, example answer.", alt: "The email of a customer is pasted in and read: they have doubts about the price and want to talk on Friday. The next step becomes a task" },
   { when: "Week 6", title: "Notice the silence before it costs you", text: "Every morning you see who is waiting for you. Every night CRM Lite looks for deals that have stalled, and says why it thinks so.", link: ["/features/follow-ups", "Follow-ups"], shot: followups, clip: "followups", alt: "A follow-up is completed and another one put off until tomorrow" },
   { when: "Week 11", title: "Hand it over without starting again", text: "Won isn't the last stage here. The people who build it find every call, promise and file in one timeline.", link: ["/features/pipeline", "The pipeline"], shot: timeline, alt: "Timeline of a lead with calls, meetings, emails and stage changes" },
 ];

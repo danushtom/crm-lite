@@ -79,6 +79,23 @@ const scenes = {
       await hand.wait(900);
     },
   },
+  // A customer's email becomes a next step, a note and an entry on the timeline.
+  message: {
+    open: at(`/leads/${id(302)}`, "textarea[aria-label='Their message']"),
+    async scene(hand) {
+      await hand.wait(400);
+      await hand.click("textarea[aria-label='Their message']", { then: 200 });
+      await hand.look("textarea[aria-label='Their message']", { scale: 1.45, ms: 900 });
+      await hand.type("We like the plan for the app, but the price is above what we planned for this year. What would a smaller first version cost, and can our old bookings move over? Can we talk on Friday morning, with our CFO?", 6);
+      await hand.click("main buttontext=Read it", { then: 1500 });
+      await hand.look("main buttontext=Add the task", { scale: 1.4, ms: 1000 });
+      await hand.wait(900);
+      await hand.click("main buttontext=Add the task", { then: 800 });
+      await hand.click("main buttontext=Note it", { then: 900 });
+      await hand.look(null, { ms: 900 });
+      await hand.wait(1700);
+    },
+  },
   // From notes to a first draft, which says what it doesn't know.
   proposal: {
     open: at(`/opportunities/${id(400)}/proposals`, "main button"),

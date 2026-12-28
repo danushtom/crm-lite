@@ -156,9 +156,9 @@ function answer(method, url, body, req) {
     const known = Boolean(body.lead_id);
     return {
       summary: "They like the plan for the app and find the price high. They want a call on Friday, together with their CFO.", intent: "objection", mood: "doubtful",
-      asks: ["A call on Friday morning", "What a smaller first version would cost", "Whether the old bookings can be moved over"],
-      next_step: "Call Priya with a plan for a smaller first version", next_in_days: 3, project_type: "webapp",
-      learned: { pain_points: "", budget_hints: "The price is above what was planned for this year", decision_makers: "The CFO has to agree", tech_stack: "", competitors_involved: "", objections_raised: "Price, and moving the old bookings" },
+      asks: ["A call on Friday morning", "What a smaller first version would cost", "Whether their old bookings can move over"],
+      next_step: "Call them with a plan for a smaller first version", next_in_days: (5 - new Date().getDay() + 7) % 7 || 7, project_type: "webapp",
+      learned: { pain_points: "", budget_hints: "The price is above what was planned for this year", decision_makers: "The CFO has to agree", tech_stack: "", competitors_involved: "", objections_raised: "The price" },
       sender: known ? { name: "", role: "", email: "", phone: "", company: "", website: "" } : { name: "Priya Menon", role: "Head of Operations", email: "priya@coralbay.example", phone: "+91 98450 00000", company: "Coral Bay Resorts", website: "https://coralbay.example" },
     };
   }
