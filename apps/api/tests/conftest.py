@@ -109,6 +109,14 @@ def fake_db() -> FakeDb:
 
 
 @pytest.fixture
+def ai_on(monkeypatch) -> None:
+    """AI as it is on a server that has a key, and no limit on what it may use."""
+    monkeypatch.setattr(settings, "ai_enabled", True)
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
+    monkeypatch.setattr(settings, "ai_monthly_token_budget", 0)
+
+
+@pytest.fixture
 def test_user() -> TokenUser:
     return TokenUser(sub="11111111-2222-3333-4444-555555555555", email="agent@example.com")
 

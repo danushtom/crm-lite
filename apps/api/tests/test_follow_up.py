@@ -20,13 +20,6 @@ LEAD = {"id": "lead-1", "project_type": "Mobile app", "company_id": "co-1", "pri
 
 
 @pytest.fixture
-def ai_on(monkeypatch):
-    monkeypatch.setattr(settings, "ai_enabled", True)
-    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
-    monkeypatch.setattr(settings, "ai_monthly_token_budget", 0)
-
-
-@pytest.fixture
 def asked(monkeypatch):
     """What the model would have been sent."""
     from dracara_ai.graphs import follow_up as graph

@@ -31,6 +31,7 @@ For the full business and technical design record, including everything shipped 
 | Bulk actions — select many leads (reassign, tag, delete), contacts or companies (delete) | Shipped |
 | Company research — cited profile, news and tech signals from the public web, with reviewable suggested edits | Shipped |
 | Pre-call brief — who they are, why now, talking points and questions, from CRM facts plus research | Shipped |
+| Reading messages — what a customer wants, how they feel, the next step and what to note, from a pasted email or chat; starts new leads too | Shipped |
 | Follow-ups — an email or WhatsApp message drafted from the last contact, for the rep to change and send | Shipped |
 | ML-based lead scoring | Not built — scoring is a weighted formula (`packages/scoring`) |
 | WhatsApp and email sync | Not built |

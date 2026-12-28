@@ -152,6 +152,16 @@ function answer(method, url, body, req) {
   if (path === "/dashboard/follow-ups") { const start = new Date(); start.setHours(0, 0, 0, 0); const end = +start + day; const t = tasks.filter((x) => !x.deleted_at).sort((x, y) => x.due_at.localeCompare(y.due_at)); const at = (x) => +new Date(x.due_at); return { overdue: t.filter((x) => (x.status === "pending" || x.status === "snoozed") && at(x) < +start), today: t.filter((x) => at(x) >= +start && at(x) < end), upcoming: t.filter((x) => (x.status === "pending" || x.status === "snoozed") && at(x) >= end), timezone: "Asia/Kolkata" }; }
   if (path === "/ai/status") return { configured: true, research_configured: true, enabled: true, tokens_used: 1200, monthly_budget: 500000, model: "demo" };
   if (/^\/ai\/leads\/[^/]+\/follow-up$/.test(path)) return { subject: body.channel === "whatsapp" ? "" : "The login screen, and what comes next", body: body.channel === "whatsapp" ? "Hello Priya, you said the login screen worries you most. Shall I show you how we solved that for another team? Ten minutes are enough, tomorrow or on Thursday." : "Hello Priya,\n\nthank you for the call on Tuesday. You said that the login screen is what worries you most, because people give up there.\n\nWe have solved that for another team, and I could show you how in ten minutes. Would tomorrow at 11 suit you, or rather Thursday?\n\nIf somebody else should be there as well, please bring them along.\n\nMaya", resting_on: ["Call on Tuesday: people give up at the login screen", "They look for a mobile app"], ask_first: ["Who else decides about the app?"] };
+  if (path === "/ai/read-message") {
+    const known = Boolean(body.lead_id);
+    return {
+      summary: "They like the plan for the app and find the price high. They want a call on Friday, together with their CFO.", intent: "objection", mood: "doubtful",
+      asks: ["A call on Friday morning", "What a smaller first version would cost", "Whether the old bookings can be moved over"],
+      next_step: "Call Priya with a plan for a smaller first version", next_in_days: 3, project_type: "webapp",
+      learned: { pain_points: "", budget_hints: "The price is above what was planned for this year", decision_makers: "The CFO has to agree", tech_stack: "", competitors_involved: "", objections_raised: "Price, and moving the old bookings" },
+      sender: known ? { name: "", role: "", email: "", phone: "", company: "", website: "" } : { name: "Priya Menon", role: "Head of Operations", email: "priya@coralbay.example", phone: "+91 98450 00000", company: "Coral Bay Resorts", website: "https://coralbay.example" },
+    };
+  }
   if (path === "/ai/deal-health") return opportunities.slice(3, 6).map((o, i) => ({ opportunity_id: o.id, opportunity_title: o.title, company_name: fullOpportunity(o).leads.companies.name, risk_level: pick(["high", "medium", "low"], i), reasons: ["No reply in 12 days", "Budget not confirmed"], suggested_action: "Offer a short call to settle the budget.", assessed_by_model: true, generated_at: iso(-0.4) }));
   if (a === "ai" && method === "POST" && path.endsWith("/brief")) return (briefs[b2(path)] = BRIEF);
   if (a === "ai" && path.endsWith("/brief")) return briefs[b2(path)] ?? null;

@@ -180,3 +180,40 @@ class FollowUpOut(APIModel):
     #: Which facts it uses, for the rep to check.
     resting_on: list[str] = Field(default_factory=list)
     ask_first: list[str] = Field(default_factory=list)
+
+
+class ReadMessageRequest(APIModel):
+    text: str = Field(min_length=1, max_length=20_000)
+    #: The lead it belongs to. Left out for somebody new.
+    lead_id: str | None = None
+
+
+class SenderOut(APIModel):
+    name: str
+    role: str
+    email: str
+    phone: str
+    company: str
+    website: str
+
+
+class LearnedOut(APIModel):
+    pain_points: str
+    budget_hints: str
+    decision_makers: str
+    tech_stack: str
+    competitors_involved: str
+    objections_raised: str
+
+
+class ReadMessageOut(APIModel):
+    summary: str
+    intent: str
+    mood: str
+    asks: list[str]
+    next_step: str
+    next_in_days: int
+    #: Suggestions for the notes on the lead. Nothing is saved until the rep says so.
+    learned: LearnedOut
+    sender: SenderOut
+    project_type: str

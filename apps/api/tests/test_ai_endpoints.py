@@ -47,13 +47,6 @@ def _as(fake_db, test_user, role):
     )
 
 
-@pytest.fixture
-def ai_on(monkeypatch):
-    monkeypatch.setattr(settings, "ai_enabled", True)
-    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
-    monkeypatch.setattr(settings, "ai_monthly_token_budget", 0)
-
-
 # --- Authentication -------------------------------------------------------------
 
 

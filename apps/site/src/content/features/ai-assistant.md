@@ -14,6 +14,8 @@ points:
     text: What the company does, news about it and the technology it uses, from the public web, with a link to each source.
   - title: A brief before the call
     text: Who they are, why now, points to make and questions to ask.
+  - title: Their email, sorted
+    text: Paste what a customer wrote. You see what they want, how they feel about it, the next step and what is worth noting, and keep each with one click. It starts new leads too.
   - title: The follow-up, half written
     text: An email or a WhatsApp message that picks up what was said last. You change it and send it yourself, and it never mentions your price or your notes.
   - title: Notes after the call

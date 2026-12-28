@@ -17,6 +17,7 @@ import { Plus, Target } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { LeadFromMessage } from "@/components/leads/lead-from-message";
 import { labelClass, selectClass } from "@/components/shared/entity-drawer";
 import { SearchSelect } from "@/components/shared/search-select";
 import { useAllCompanies, useAllContacts } from "@/lib/queries";
@@ -145,6 +146,7 @@ export function AddLeadDrawer() {
         </SheetHeader>
 
         <form onSubmit={handleSubmit} className="space-y-6 py-6">
+          <LeadFromMessage companies={companies} contacts={contacts} onFill={(fields) => setForm((prev) => ({ ...prev, ...fields }))} />
           <div className="space-y-4">
             <div className="space-y-2">
               <label htmlFor="lead-company" className={labelClass}>

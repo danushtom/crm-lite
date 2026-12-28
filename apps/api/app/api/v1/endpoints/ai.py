@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Annotated, AsyncIterator
+from typing import Annotated, AsyncIterator, Iterator
 
 from dracara_ai.errors import AiNotConfiguredError, AiUpstreamError
 from dracara_ai.graphs import assistant as assistant_graph
@@ -39,6 +40,8 @@ from app.schemas.ai import (
     FieldSuggestion,
     FollowUpOut,
     FollowUpRequest,
+    ReadMessageOut,
+    ReadMessageRequest,
     LeadBriefBody,
     LeadBriefOut,
     ResearchRequest,
@@ -48,11 +51,23 @@ from app.schemas.ai import (
 from app.schemas.common import ERROR_RESPONSES
 from app.services.ai import assistant_tools, budget, proposal_drafting
 from app.services.ai import follow_up as follow_up_service
+from app.services.ai import read_message as read_message_service
 from app.services.ai import research as research_service
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/ai", tags=["AI"])
+
+
+@contextmanager
+def _ai_errors() -> Iterator[None]:
+    """Turns what goes wrong in the AI package into answers of the API."""
+    try:
+        yield
+    except AiNotConfiguredError as exc:
+        raise NotConfiguredError(str(exc)) from exc
+    except AiUpstreamError as exc:
+        raise UpstreamError(str(exc)) from exc
 
 
 def _require_configured() -> None:
@@ -212,14 +227,10 @@ async def draft_proposal(
     organization_id = profile["organization_id"]
     await budget.assert_within_budget(admin_db, organization_id)
 
-    try:
+    with _ai_errors():
         draft, opportunity, usage = await proposal_drafting.draft_for_opportunity(
             db, opportunity_id=opportunity_id, organization_id=organization_id
         )
-    except AiNotConfiguredError as exc:
-        raise NotConfiguredError(str(exc)) from exc
-    except AiUpstreamError as exc:
-        raise UpstreamError(str(exc)) from exc
 
     await budget.record(
         admin_db, organization_id=organization_id, usage=usage, user_id=profile["id"]
@@ -421,14 +432,10 @@ async def research_company(
     organization_id = profile["organization_id"]
     await budget.assert_within_budget(admin_db, organization_id)
 
-    try:
+    with _ai_errors():
         company, row, usage = await research_service.research_company(
             db, admin_db, company_id=company_id, requested_by=profile["id"], force=payload.force
         )
-    except AiNotConfiguredError as exc:
-        raise NotConfiguredError(str(exc)) from exc
-    except AiUpstreamError as exc:
-        raise UpstreamError(str(exc)) from exc
 
     if usage is not None:
         await budget.record(admin_db, organization_id=organization_id, usage=usage, user_id=profile["id"])
@@ -479,14 +486,10 @@ async def brief_lead(
     organization_id = profile["organization_id"]
     await budget.assert_within_budget(admin_db, organization_id)
 
-    try:
+    with _ai_errors():
         row, usages = await research_service.brief_lead(
             db, admin_db, lead_id=lead_id, requested_by=profile["id"]
         )
-    except AiNotConfiguredError as exc:
-        raise NotConfiguredError(str(exc)) from exc
-    except AiUpstreamError as exc:
-        raise UpstreamError(str(exc)) from exc
 
     for usage in usages:
         await budget.record(admin_db, organization_id=organization_id, usage=usage, user_id=profile["id"])
@@ -548,7 +551,7 @@ async def follow_up_lead(
     _require_configured()
     organization_id = profile["organization_id"]
     await budget.assert_within_budget(admin_db, organization_id)
-    try:
+    with _ai_errors():
         draft, usage = await follow_up_service.write_for_lead(
             db,
             lead_id=lead_id,
@@ -557,9 +560,35 @@ async def follow_up_lead(
             goal=payload.goal,
             wish=payload.wish,
         )
-    except AiNotConfiguredError as exc:
-        raise NotConfiguredError(str(exc)) from exc
-    except AiUpstreamError as exc:
-        raise UpstreamError(str(exc)) from exc
     await budget.record(admin_db, organization_id=organization_id, usage=usage, user_id=profile["id"])
     return FollowUpOut(**draft.model_dump())
+
+
+@router.post(
+    "/read-message",
+    response_model=ReadMessageOut,
+    summary="Read what somebody wrote",
+    description=(
+        "Sorts an email, a chat or a form into what they want, what to do next, what was learned "
+        "about the deal and who wrote it. The message is not stored, and nothing is changed."
+    ),
+    responses=ERROR_RESPONSES,
+)
+@limiter.limit("20/minute")
+async def read_a_message(
+    request: Request,
+    # slowapi writes its rate-limit headers onto this; see `draft_proposal`.
+    response: Response,
+    payload: ReadMessageRequest,
+    db: DbDep,
+    admin_db: AdminDbDep,
+    profile: ProfileDep,
+    _perm: Annotated[dict, Depends(require_permission("ai.read"))],
+) -> ReadMessageOut:
+    _require_configured()
+    organization_id = profile["organization_id"]
+    await budget.assert_within_budget(admin_db, organization_id)
+    with _ai_errors():
+        found, usage = await read_message_service.read(db, text=payload.text, lead_id=payload.lead_id)
+    await budget.record(admin_db, organization_id=organization_id, usage=usage, user_id=profile["id"])
+    return ReadMessageOut(**found.model_dump())

@@ -27,6 +27,7 @@ import { FollowUp } from "@/components/leads/follow-up";
 import { LeadTasks } from "@/components/leads/lead-tasks";
 import { OpenPursuitButton } from "@/components/leads/open-pursuit";
 import { PreCallBrief } from "@/components/leads/pre-call-brief";
+import { ReadMessage } from "@/components/leads/read-message";
 import { Avatar } from "@/components/shared/avatar";
 import { KpiCard } from "@/components/shared/kpi-card";
 import { Chance, Facts, Section } from "@/components/shared/record";
@@ -97,6 +98,7 @@ export default function LeadOverviewPage() {
         <div className="space-y-4">
           {/* First in the column: it is what a rep opens this page for just before a call. */}
           <PreCallBrief leadId={id} />
+          <ReadMessage leadId={id} />
           <FollowUp leadId={id} email={contact.data?.email} phone={contact.data?.phone} />
           <Section icon={Building2} title="Company">
             {company.isLoading || !data ? (

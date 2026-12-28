@@ -27,7 +27,7 @@ You need to give your name, email address and a password to have an account. Eve
 {{?google}}
 ## AI and phone calls
 
-{{?ai}}If a workspace uses AI features, the texts they need, such as notes, the record of a deal or the transcript of a call, are sent to OpenAI to be processed. Under its terms for business customers they are not used to train its models.
+{{?ai}}If a workspace uses AI features, the texts they need, such as notes, the record of a deal, a message that somebody pastes or the transcript of a call, are sent to OpenAI to be processed. Under its terms for business customers they are not used to train its models.
 {{?research}}For research on a company, only its name and website are sent to the search service Exa.
 {{?apps}}
 {{?apps}}People whom an admin allows it can connect AI apps of their own, such as Claude. Such an app then sees what that person sees and can add and change things in their name, until they disconnect it. What it reads goes to the company behind the app, under the terms that the person has with that company.
